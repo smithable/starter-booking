@@ -1,0 +1,13 @@
+# How the app looks. Technology-neutral: presets and choices, never CSS.
+smithableUx: 0.1
+
+theme:
+  preset: playful
+
+pages:
+  home:
+    sections:
+      hero: { layout: cover }          # the picture across the width, the text on the theme's color
+  sessions:
+    table:
+      columns: [startsAt, classType, instructor, capacity]

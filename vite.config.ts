@@ -1,0 +1,62 @@
+import tailwindcss from "@tailwindcss/vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import viteReact from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  resolve: { tsconfigPaths: true },
+  plugins: [
+    tailwindcss(),
+    // A route's loader is fetched with its page, like its component: what the loaders use (the
+    // models' modules, their schemas) stays out of the first page every visitor downloads.
+    tanstackStart({
+      router: {
+        codeSplittingOptions: {
+          defaultBehavior: [
+            ["loader"],
+            ["component"],
+            ["pendingComponent", "errorComponent", "notFoundComponent"],
+          ],
+        },
+      },
+    }),
+    viteReact(),
+  ],
+  // The dev server hands any file of the project to whoever can reach it (`?raw`). The app's
+  // data is not for that: the database, the uploads, and the outbox with its sign-in codes.
+  // Vite's own list comes first, since naming one replaces it.
+  server: {
+    fs: {
+      deny: [
+        ".env",
+        ".env.*",
+        "*.{crt,pem,key,p12,pfx,cer,der}",
+        ".npmrc",
+        ".yarnrc.yml",
+        "**/.git/**",
+        `${import.meta.dirname}/data/**`,
+      ],
+    },
+  },
+  // The libraries an app can use, bundled for the browser as the dev server starts. Otherwise the
+  // first visit to a page can find one: Vite optimizes it and reloads, and a page loading at that
+  // moment fails ("Failed to fetch dynamically imported module"), which a busy machine makes likely.
+  // The same list in every app (react-markdown also where no field is Markdown yet), so what was
+  // bundled for one app serves another.
+  optimizeDeps: {
+    include: [
+      "react",
+      "react-dom",
+      "react-dom/client",
+      "react/jsx-runtime",
+      "react/jsx-dev-runtime",
+      "@tanstack/react-router",
+      "lucide-react",
+      "clsx",
+      "tailwind-merge",
+      "class-variance-authority",
+      "zod",
+      "react-markdown",
+    ],
+  },
+});

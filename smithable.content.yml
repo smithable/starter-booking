@@ -1,0 +1,98 @@
+# What visitors read. Derived from names when not given here.
+smithableContent: 0.1
+logo: { src: images/logo.webp, alt: A lotus over a ripple, generated: true }
+
+models:
+  ClassType:
+    fields:
+      level: { values: { allLevels: All levels } }
+  Booking:
+    reserve: { book: Book a mat, cancel: Cancel my booking, full: No mats left }
+
+outgoing:
+  bookingMade:
+    subject: Your booking
+    text: Thank you for booking. We look forward to seeing you.
+  bookingChanged:
+    subject: Your booking was changed
+    text: The studio changed your booking. Here it is as it is now.
+  bookingCancelled:
+    subject: Your booking was cancelled
+    text: Your booking was cancelled. Here it is as it was.
+
+pages:
+  privacy:
+    title: Privacy
+    operator:
+      name: Calm Yoga Studio Ab
+      address: Torggatan 1, 22100 Mariehamn
+      email: hello@calmyoga.example
+      country: Åland, Finland
+      hosting: in the EU
+  home:
+    description: Small yoga classes in Mariehamn for every level. See the schedule and book a mat.
+    estimate:
+      title: Would a monthly pass pay off?
+      text: Try your own numbers. Nothing is saved.
+      fields:
+        classesPerMonth: { label: Classes a month }
+        dropIn: { label: One class }
+        pass: { label: Monthly pass }
+        withoutPass: { label: Paying per class }
+        saved: { label: The pass saves you }
+      results: A month
+    hero:
+      title: Find your calm
+      subtitle: Small yoga classes for every level, in the heart of Mariehamn.
+      button: See the schedule
+      image:
+        src: images/hero.webp
+        alt: People stretching on yoga mats in a bright studio with large windows
+        generated: true
+    classes:
+      title: Our classes
+      text: Something for every level, from first steps to deep stretches.
+    faq:
+      title: Before your first class
+      items:
+        - question: Do I need experience?
+          answer: No. Foundations and all-levels classes are made for beginners.
+        - question: What should I bring?
+          answer: Comfortable clothes and water. Mats are there for you.
+        - question: How do I cancel a booking?
+          answer: Open your booking and cancel it; the spot goes to someone else.
+    callToAction:
+      title: Your first class is waiting
+      button: Book a class
+    gallery:
+      title: Inside the studio
+      items:
+        - image: { src: images/gallery/studio.webp, alt: A rolled-up yoga mat and a water bottle on a wooden floor by a window, generated: true }
+          caption: Morning light in the studio
+        - image: { src: images/gallery/class.webp, alt: Three people stretching sideways in a bright room, generated: true }
+          caption: Our Tuesday evening class
+        - image: { src: images/gallery/coast.webp, alt: A runner on a path by the sea at sunset, generated: true }
+          caption: Summer sessions by the sea
+    contact:
+      title: Questions? Write to us
+      text: We answer within a day.
+      address: |
+        Storagatan 1
+        22100 Mariehamn
+      phone: +358 18 123 456
+      email: hello@stillwater.ax
+      hours: |
+        Monday to Friday 7–21
+        Saturday and Sunday 9–17
+      button: Send message
+      thanks: Thank you! We will get back to you within a day.
+    footer:
+      text: Stillwater Yoga · Storagatan 1, Mariehamn
+      items:
+        - { label: Class schedule, link: /schedule }
+        - { label: Email us, link: "mailto:hello@stillwater.ax" }
+  schedule:
+    title: Class schedule
+    subtitle: A little time, just for you.
+  sessions:
+    title: Sessions
