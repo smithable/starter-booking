@@ -2,6 +2,7 @@
 import { Button } from "#/components/ui/button";
 import { Checkbox, Input, NativeSelect, Textarea } from "#/components/ui/input";
 import { Combobox } from "./Combobox";
+import { readNumber } from "./format";
 import type { FieldUi, Options } from "./model";
 import { w } from "./words";
 
@@ -18,6 +19,10 @@ interface FieldInputProps {
   record?: number;
   /** The app's currency (EUR), shown beside an amount of money. */
   currency?: string;
+  /** The form's inputs, and setting another field, for a control that depends on them. */
+  values?: Record<string, string | boolean>;
+  set?: (name: string, value: string) => void;
+  timeZone?: string;
   onChange: (value: string | boolean) => void;
 }
 
@@ -38,6 +43,9 @@ export function FieldInput({
   options,
   record,
   currency,
+  values,
+  set,
+  timeZone,
   onChange,
 }: FieldInputProps) {
   const common = {
@@ -65,19 +73,36 @@ export function FieldInput({
     );
   }
   if (field.kind === "bool") {
+    // On a touch screen the box is small to aim at: a frame around it is the target, 44 by 44,
+    // giving back on its right what it adds there, so the field's words stay where they were.
     return (
-      <Checkbox
-        {...common}
-        role={field.control === "switch" ? "switch" : undefined}
-        checked={value === true}
-        onChange={(e) => onChange(e.target.checked)}
-      />
+      <label
+        htmlFor={id}
+        className="inline-flex shrink-0 items-center pointer-coarse:-mr-6 pointer-coarse:size-11"
+      >
+        <Checkbox
+          {...common}
+          role={field.control === "switch" ? "switch" : undefined}
+          checked={value === true}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+      </label>
     );
   }
   const text = typeof value === "string" ? value : "";
   if (field.input) {
     const Control = field.input;
-    return <Control {...common} value={text} record={record} onChange={onChange} />;
+    return (
+      <Control
+        {...common}
+        value={text}
+        record={record}
+        values={values}
+        set={set}
+        timeZone={timeZone}
+        onChange={onChange}
+      />
+    );
   }
   if (field.kind === "text" || field.kind === "markdown" || field.control === "textarea") {
     return <Textarea {...common} value={text} onChange={(e) => onChange(e.target.value)} />;
@@ -93,7 +118,7 @@ export function FieldInput({
           min={field.min}
           max={field.max}
           step={step}
-          value={text === "" ? field.min : Number(text)}
+          value={text === "" || Number.isNaN(readNumber(text)) ? field.min : readNumber(text)}
           onChange={(e) => onChange(e.target.value)}
           className="h-2 grow accent-primary"
         />
@@ -104,7 +129,9 @@ export function FieldInput({
     );
   }
   if (field.control === "stepper") {
-    const n = text === "" ? undefined : Number(text);
+    // Read by the app's decimal mark (formats.md §4); a number input takes a point.
+    const read = readNumber(text);
+    const n = text === "" || Number.isNaN(read) ? undefined : read;
     const step = (by: number) => {
       const next = (n ?? field.min ?? 0) + by;
       if (field.min !== undefined && next < field.min) return;
@@ -128,7 +155,7 @@ export function FieldInput({
           inputMode="numeric"
           min={field.min}
           max={field.max}
-          value={text}
+          value={n === undefined ? "" : String(n)}
           onChange={(e) => onChange(e.target.value)}
           className="w-24 text-center"
         />
@@ -237,12 +264,15 @@ function Radios({
     <div
       role="radiogroup"
       id={id}
+      // A label names only form controls: the group takes its name from the field's label, whose
+      // id each form gives as <id>-label.
+      aria-labelledby={`${id}-label`}
       {...aria}
       className="flex flex-wrap gap-x-5 gap-y-2"
       data-part="radios"
     >
       {choices.map((choice) => (
-        <label key={choice.value} className="flex items-center gap-2 text-sm">
+        <label key={choice.value} className="flex min-h-11 items-center gap-2 text-sm lg:min-h-0">
           <input
             type="radio"
             name={name}

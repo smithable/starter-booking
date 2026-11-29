@@ -8,10 +8,11 @@ import type { RecordUi } from "#/kit/model";
 import { bookingAccess, bookingData } from "./booking.server";
 import { sessionData } from "./session.server";
 import { writeAllowed } from "#/kit/limit";
+import { userChoices } from "./user-choices.server";
 import { currentViewer } from "#/lib/viewer.server";
 import { bookingSchema, type BookingValues } from "./booking.schema";
 
-export type { BookingValues } from "./booking.schema";
+export type { BookingSettable, BookingValues } from "./booking.schema";
 
 /** The viewer about to write, counted against how often one may (see src/kit/limit.ts). */
 async function writer() {
@@ -22,29 +23,39 @@ async function writer() {
 
 /** Booking records as the kit reads them. */
 export type BookingRow = typeof schema.bookings.$inferSelect & {
-  session?: { id: number } | null;
+  session?: { id: number; $name?: string } | null;
+  attendee?: { id: string; name: string } | null;
+  $name?: string;
 };
 
 export const bookingUi: RecordUi<BookingRow> = {
   model: "Booking",
   label: "Booking",
   pluralLabel: "Bookings",
-  titleField: "id",
-  columns: ["sessionId"],
+  titleField: "$name",
+  columns: ["sessionId", "attendeeId"],
   fields: [
     {
       name: "sessionId",
       label: "Session",
       kind: "relation",
       required: true,
-      relation: { key: "session", titleField: "id" },
-      get: (row) => (row.session ? `#${row.session.id}` : null),
+      relation: { key: "session", titleField: "$name" },
+      get: (row) => row.session?.$name ?? null,
+    },
+    {
+      name: "attendeeId",
+      label: "Attendee",
+      kind: "user",
+      required: false,
+      relation: { key: "attendee", titleField: "name" },
+      get: (row) => row.attendee?.name ?? null,
     },
   ],
 };
 
 /** Who may delete bookings: a list's selection offers Delete by it (the server checks again). */
-export const bookingDeleteRule: Rule = { public: false, roles: ["admin"], owner: true };
+export const bookingDeleteRule: Rule = { public: false, roles: ["admin", "staff"], owner: true };
 
 
 export const listBookings = createServerFn().handler(async () => {
@@ -60,10 +71,16 @@ export const getBooking = createServerFn()
     if (!row) return null;
     return {
       row,
-      canWrite: allows(bookingAccess.write, viewer, row.ownerId),
-      canDelete: allows(bookingAccess.delete, viewer, row.ownerId),
+      canWrite: allows(bookingAccess.write, viewer, row.attendeeId),
+      canDelete: allows(bookingAccess.delete, viewer, row.attendeeId),
     };
   });
+
+/** Whom a booking can be given to: null for a viewer who can only make their own. */
+export const bookingOwnerOptions = createServerFn().handler(async () => {
+  const viewer = await currentViewer();
+  return (!!viewer && (!!viewer.system || bookingAccess.write.roles.includes(viewer.role))) ? userChoices() : null;
+});
 
 export const createBooking = createServerFn({ method: "POST" })
   .validator(bookingSchema)
@@ -89,10 +106,13 @@ export const bookingPlaces = createServerFn()
   .handler(async ({ data: id }) => {
     const viewer = await currentViewer();
     if (!sessionData.canRead(viewer, id)) return null;
-    const { taken, max } = bookingData.places(id);
+    const { taken, max, closesAt, cancelUntilAt } = bookingData.places(id);
     return {
       left: Math.max(0, max - taken),
       max,
+      // The deadlines (docs/design/booking.md §6), for the block's words; null without one.
+      closesAt: closesAt?.toISOString() ?? null,
+      cancelUntilAt: cancelUntilAt?.toISOString() ?? null,
       mine: viewer ? bookingData.mine(viewer, id) : undefined,
       canBook: allows(bookingAccess.create, viewer),
       signedIn: viewer !== null,

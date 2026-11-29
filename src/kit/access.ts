@@ -1,6 +1,6 @@
 // Smithable app kit: who may read, create, change and delete records, and open pages.
 // Every generated data function checks access here, so the rules live in one place.
-import { redirect } from "@tanstack/react-router";
+
 import { w } from "./words";
 
 /** The signed-in user, or null for a visitor who has not signed in. */
@@ -9,6 +9,17 @@ export interface Viewer {
   name: string;
   email: string;
   role: string;
+  /**
+   * The address is proven: a code by mail proved it, or the sign-in provider says it is verified.
+   * A record whose owner is its address belongs to its proven owner only
+   * (docs/design/support-portal-path.md §2).
+   */
+  proven?: boolean;
+  /**
+   * The app itself, as a timer runs (docs/design/timed-actions.md §2): no role's grants apply, so
+   * every rule allows it. Never made from a request: only the timers' tick makes one.
+   */
+  system?: true;
 }
 
 /** Who may do something: anyone (public), users with one of `roles`, and a record's owner. */
@@ -30,30 +41,70 @@ export interface ModelAccess {
 }
 
 export class AccessDenied extends Error {
+  /** What the server answers with it: 403 for a signed-in person, 401 before signing in. */
+  readonly status: number;
   /** `why`: the refusal in words the caller can act on, when there are better ones than "not allowed". */
   constructor(signedIn: boolean, why?: string) {
     super(why ?? (signedIn ? w.notAllowed : w.signInFirst));
+    this.name = "AccessDenied";
+    this.status = signedIn ? 403 : 401;
   }
 }
+
+/**
+ * A refusal, also once it has crossed from the server as plain data: by its name where that
+ * survives, else by the kit's own words for it (the error page's message, a page's refusal).
+ */
+export const isRefusal = (error: unknown): boolean =>
+  error instanceof AccessDenied ||
+  (error instanceof Error &&
+    (error.name === "AccessDenied" ||
+      error.message === w.notAllowed ||
+      error.message === w.signInFirst));
 
 /** A change the database refused, as a code the form turns into words: "taken:<column>" or "in-use". */
 export class Conflict extends Error {}
 
 /**
  * The person a viewer is, for owning records: their user id, or null for an API key, which is a
- * role and not a person (docs/design/integrations.md §2).
+ * role and not a person (docs/design/integrations.md §2), and for the app itself (a timer).
  */
 export function personOf(viewer: Viewer | null): string | null {
-  return viewer && !viewer.id.startsWith("key:") ? viewer.id : null;
+  return viewer && !viewer.system && !viewer.id.startsWith("key:") ? viewer.id : null;
+}
+
+/**
+ * The address a person signed in with, as the app compares addresses (lower-case, trimmed); null
+ * for a visitor, a key or a timer, who have none.
+ */
+export function addressOf(viewer: Viewer | null): string | null {
+  return (personOf(viewer) && viewer?.email.trim().toLowerCase()) || null;
+}
+
+/**
+ * Who owns a record whose owner is its address (docs/design/support-portal-path.md §2): the
+ * viewer, when the address is theirs and their sign-in proved it; otherwise no one the viewer can
+ * be, so null. An empty address owns nothing.
+ */
+export function addressOwner(
+  address: string | null | undefined,
+  viewer: Viewer | null,
+): string | null {
+  if (!viewer?.proven || !address) return null;
+  return address.trim().toLowerCase() === addressOf(viewer) ? viewer.id : null;
 }
 
 /** Whether the viewer may do something; `ownerId` is the owner of the record involved, if any. */
 export function allows(rule: Rule, viewer: Viewer | null, ownerId?: string | null): boolean {
-  if (rule.public) return true;
+  // Public only where a condition holds is a question about the record, which this cannot see:
+  // that rule lets nobody in here (the scoped queries answer it, readScope).
+  if ((rule.public && !rule.where) || viewer?.system) return true;
   if (!viewer) return false;
   if (rule.among && !rule.among.includes(viewer.role)) return false;
   if (rule.roles.includes(viewer.role)) return true;
-  return rule.owner && ownerId != null && ownerId === viewer.id;
+  // Only a person owns records: a key acts for its role, never as an owner.
+  const person = personOf(viewer);
+  return rule.owner && ownerId != null && person !== null && ownerId === person;
 }
 
 export function check(rule: Rule, viewer: Viewer | null, ownerId?: string | null): void {
@@ -66,15 +117,9 @@ export function check(rule: Rule, viewer: Viewer | null, ownerId?: string | null
  * rule limits those), only the public ones, or none.
  */
 export function readScope(rule: Rule, viewer: Viewer | null): "all" | "own" | "public" | "none" {
-  if (viewer && rule.roles.includes(viewer.role)) return "all";
+  if (viewer && (viewer.system || rule.roles.includes(viewer.role))) return "all";
   if (rule.public && !rule.where) return "all";
-  if (viewer && rule.owner) return "own";
+  // Only a person owns records: a key reads by its role, else what is public, else nothing.
+  if (personOf(viewer) && rule.owner) return "own";
   return rule.public ? "public" : "none";
-}
-
-/** For a page's beforeLoad: sends visitors to sign in, and refuses users without the role. */
-export function guardPage(rule: Rule, viewer: Viewer | null, href: string): void {
-  if (allows(rule, viewer)) return;
-  if (!viewer) throw redirect({ href: `/sign-in?redirect=${encodeURIComponent(href)}` });
-  throw new AccessDenied(true);
 }

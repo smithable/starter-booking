@@ -3,10 +3,10 @@ import { createFileRoute } from "@tanstack/react-router";
 import { originOf } from "#/kit/origin";
 import { postData } from "#/generated/post.server";
 
-const PAGES = ["/","/schedule","/blog","/privacy"];
+const PAGES = ["/","/schedule","/blog","/about","/privacy"];
 
 const escape = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 
 export const Route = createFileRoute("/sitemap.xml")({
   server: {

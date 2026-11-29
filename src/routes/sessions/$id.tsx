@@ -5,17 +5,18 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "#/db";
 import { auditLog, user } from "#/db/schema";
 import { app } from "#/generated/app";
-import { pageAccess } from "#/generated/pages";
+import { pageAccess, pageUi, pageHead } from "#/generated/pages";
 import { deleteSession, getSession, sessionUi, updateSession } from "#/generated/session";
 import { sessionSchema } from "#/generated/session.schema";
+import { sessionName } from "#/generated/session.name";
 import { bookingPlaces, bookingUi, deleteBooking, reserveBooking } from "#/generated/booking";
 import { Reserve } from "#/kit/Reserve";
 import { buttonVariants } from "#/components/ui/button";
 import { classTypeOptions } from "#/generated/class-type";
 import { instructorOptions } from "#/generated/instructor";
-import { guardPage } from "#/kit/access";
+import { guardPage } from "#/kit/page-guard";
 import { ActivityLog } from "#/kit/ActivityLog";
-import { PageHeader } from "#/kit/AppShell";
+import { BackTo, LastChange, PageHeader } from "#/kit/AppShell";
 import { ModelForm } from "#/kit/ModelForm";
 import { w } from "#/kit/words";
 import { currentViewer } from "#/lib/viewer.server";
@@ -38,7 +39,7 @@ const getHistory = createServerFn()
       .map((r) => ({
         id: r.id,
         at: r.at,
-        who: r.who === "visitor" || r.who === "the app" ? r.who : (people.get(r.who) ?? (r.who.startsWith("key:") ? w.aKey(r.who.slice(4)) : w.aRemovedUser(r.who))),
+        who: r.who === "visitor" || r.who === "the app" ? r.who : (people.get(r.who) ?? (r.who.startsWith("key:") ? w.aKey(r.who.slice(4)) : r.who.startsWith("timer:") ? w.byTimer(r.who.slice(6)) : w.aRemovedUser(r.who))),
         action: r.action,
         fields: r.fields,
         details: r.details ? Object.fromEntries(Object.entries(r.details).map(([k, v]) => [k, String(v)])) : null,
@@ -47,11 +48,14 @@ const getHistory = createServerFn()
 
 export const Route = createFileRoute("/sessions/$id")({
   beforeLoad: ({ context, location }) => guardPage(pageAccess["sessions"], context.viewer, location.href),
-  head: () => ({ meta: [{"title":"Sessions · Stillwater Yoga"}] }),
   loader: async ({ params }) => {
     const found = await getSession({ data: Number(params.id) });
     if (!found) throw notFound();
     return { ...found, options: { classTypeId: await classTypeOptions(), instructorId: await instructorOptions() }, history: await getHistory({ data: Number(params.id) }) };
+  },
+  head: ({ loaderData }) => {
+    const row = loaderData?.row;
+    return pageHead("sessions", row ? String(sessionName(row as Record<string, unknown>)) : undefined);
   },
   component: SessionPage,
 });
@@ -62,14 +66,20 @@ function SessionPage() {
   const back = () => navigate({ to: "/sessions" });
   return (
     <>
-      <PageHeader title={`Session #${row.id}`} />
+      <BackTo to="/sessions" title={pageUi["sessions"].title} />
+      <PageHeader title={sessionName(row as Record<string, unknown>)} />
+      <LastChange at={history?.[0]?.at ?? row.updatedAt} who={history?.[0]?.who} app={app} />
       <ModelForm
         key={String(row.updatedAt)}
         ui={sessionUi}
         app={app}
         schema={sessionSchema}
+        fieldOrder={["classTypeId", "instructorId", "startsAt", "capacity"]}
+        formColumns={2}
+        control={{ classTypeId: "select", instructorId: "select", capacity: "stepper" }}
         initial={row}
         readOnly={!canWrite}
+        tells={[{"fields":["startsAt"],"list":"bookings","label":"Bookings"}]}
         options={options}
         submitLabel={w.saveChanges}
         onSubmit={async (values) => {
@@ -87,11 +97,11 @@ function SessionPage() {
         }
       />
       <section className="mt-10 max-w-3xl">
-        <Reserve id={row.id} load={bookingPlaces} book={reserveBooking} cancel={deleteBooking} bookLabel="Book a mat" cancelLabel="Cancel my booking" fullLabel="No mats left" />
+        <Reserve id={row.id} load={bookingPlaces} book={reserveBooking} cancel={deleteBooking} bookLabel="Book a mat" cancelLabel="Cancel booking" fullLabel="No mats left" texts="models.Booking.reserve" timeZone={app.timeZone} />
       </section>
       <section className="mt-10">
         <div className="mb-3 flex items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold">Bookings</h2>
+          <h2 className="text-lg font-semibold">{"Bookings"}</h2>
           {row.bookings.length > 0 && canAdd?.bookings && (
               <Link to="/my-bookings/new" search={{ session: row.id }} className={buttonVariants({ variant: "outline" })}>
                 {w.addOne("booking")}

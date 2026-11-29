@@ -11,9 +11,10 @@ import { instructorAccess, instructorData } from "./instructor.server";
 import { sessionAccess } from "./session.server";
 import { writeAllowed } from "#/kit/limit";
 import { currentViewer } from "#/lib/viewer.server";
+import { asPerson } from "#/kit/person-time.server";
 import { instructorSchema } from "./instructor.schema";
 
-export type { InstructorValues } from "./instructor.schema";
+export type { InstructorSettable, InstructorValues } from "./instructor.schema";
 
 /** The viewer about to write, counted against how often one may (see src/kit/limit.ts). */
 async function writer() {
@@ -85,7 +86,7 @@ export const getInstructor = createServerFn()
 
 /** Choices for fields that refer to a instructor. */
 export const instructorOptions = createServerFn().handler(async () =>
-  instructorData.options(await currentViewer()),
+  asPerson(async () => instructorData.options(await currentViewer())),
 );
 
 export const createInstructor = createServerFn({ method: "POST" })

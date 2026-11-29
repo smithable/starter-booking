@@ -5,14 +5,14 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "#/db";
 import { auditLog, user } from "#/db/schema";
 import { app } from "#/generated/app";
-import { pageAccess } from "#/generated/pages";
+import { pageAccess, pageUi, pageHead } from "#/generated/pages";
 import { deleteInstructor, getInstructor, instructorUi, updateInstructor } from "#/generated/instructor";
 import { instructorSchema } from "#/generated/instructor.schema";
 import { buttonVariants } from "#/components/ui/button";
 import { sessionUi } from "#/generated/session";
-import { guardPage } from "#/kit/access";
+import { guardPage } from "#/kit/page-guard";
 import { ActivityLog } from "#/kit/ActivityLog";
-import { PageHeader } from "#/kit/AppShell";
+import { BackTo, LastChange, PageHeader } from "#/kit/AppShell";
 import { ModelForm } from "#/kit/ModelForm";
 import { w } from "#/kit/words";
 import { currentViewer } from "#/lib/viewer.server";
@@ -35,7 +35,7 @@ const getHistory = createServerFn()
       .map((r) => ({
         id: r.id,
         at: r.at,
-        who: r.who === "visitor" || r.who === "the app" ? r.who : (people.get(r.who) ?? (r.who.startsWith("key:") ? w.aKey(r.who.slice(4)) : w.aRemovedUser(r.who))),
+        who: r.who === "visitor" || r.who === "the app" ? r.who : (people.get(r.who) ?? (r.who.startsWith("key:") ? w.aKey(r.who.slice(4)) : r.who.startsWith("timer:") ? w.byTimer(r.who.slice(6)) : w.aRemovedUser(r.who))),
         action: r.action,
         fields: r.fields,
         details: r.details ? Object.fromEntries(Object.entries(r.details).map(([k, v]) => [k, String(v)])) : null,
@@ -44,11 +44,14 @@ const getHistory = createServerFn()
 
 export const Route = createFileRoute("/instructors/$id")({
   beforeLoad: ({ context, location }) => guardPage(pageAccess["instructors"], context.viewer, location.href),
-  head: () => ({ meta: [{"title":"Instructors · Stillwater Yoga"}] }),
   loader: async ({ params }) => {
     const found = await getInstructor({ data: Number(params.id) });
     if (!found) throw notFound();
     return { ...found, history: await getHistory({ data: Number(params.id) }) };
+  },
+  head: ({ loaderData }) => {
+    const row = loaderData?.row;
+    return pageHead("instructors", row ? String(row.name || `Instructor #${row.id}`) : undefined);
   },
   component: InstructorPage,
 });
@@ -59,7 +62,9 @@ function InstructorPage() {
   const back = () => navigate({ to: "/instructors" });
   return (
     <>
+      <BackTo to="/instructors" title={pageUi["instructors"].title} />
       <PageHeader title={row.name || `Instructor #${row.id}`} />
+      <LastChange at={history?.[0]?.at ?? row.updatedAt} who={history?.[0]?.who} app={app} />
       <ModelForm
         key={String(row.updatedAt)}
         ui={instructorUi}
@@ -84,7 +89,7 @@ function InstructorPage() {
       />
       <section className="mt-10">
         <div className="mb-3 flex items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold">Sessions</h2>
+          <h2 className="text-lg font-semibold">{"Sessions"}</h2>
           {row.sessions.length > 0 && canAdd?.sessions && (
               <Link to="/sessions/new" search={{ instructor: row.id }} className={buttonVariants({ variant: "outline" })}>
                 {w.addOne("session")}

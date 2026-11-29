@@ -4,11 +4,14 @@ import { z } from "zod";
 import * as schema from "#/db/schema";
 import { w } from "#/kit/words";
 
-/** What a message's form sends, checked. */
-export const messageSchema = createInsertSchema(schema.messages, {
+/** What a message may be given: a form's values and what the app fills (an action's set). */
+export const messageSettable = createInsertSchema(schema.messages, {
   name: (s) => s.trim().min(1, w.required).max(200, w.atMostCharacters(200)),
   email: z.email(w.enterValidEmail),
   message: (s) => s.trim().min(1, w.required).max(2000, w.atMostCharacters(2000)),
 }).omit({ id: true, ownerId: true, createdAt: true, updatedAt: true });
+/** What a message's form sends, checked. */
+export const messageSchema = messageSettable;
 
+export type MessageSettable = z.output<typeof messageSettable>;
 export type MessageValues = z.output<typeof messageSchema>;

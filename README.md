@@ -23,7 +23,7 @@ docker run -p 3000:3000 -v stillwater-yoga-data:/data stillwater-yoga
 
 ## Signing in
 
-Stillwater Yoga signs users in with a code by email, through [Better Auth](https://www.better-auth.com). In development, the sign-in page also lets you sign in as any role (admin, member) without a provider; production builds leave that out.
+Stillwater Yoga signs users in with a code by email, through [Better Auth](https://www.better-auth.com). In development, the sign-in page also lets you sign in as any role (admin, staff, member) without a provider; production builds leave that out.
 
 In production, set `BETTER_AUTH_SECRET` (at least 32 random characters, e.g. `openssl rand -base64 32`) and `BETTER_AUTH_URL` (the app's public address) as well.
 
@@ -32,11 +32,11 @@ In production, set `BETTER_AUTH_SECRET` (at least 32 random characters, e.g. `op
 People type their address and get a six-digit code by mail, good for ten minutes and five tries. Signing in and signing up are the same form; who may sign up follows the app's sign-in settings, and anyone else is told the same and gets no mail. At most five codes an hour go to one address (and twenty to one network address): someone asking for a sixth waits. The codes go out through the app's mail settings (`SMTP_URL` and `MAIL_FROM`, see "Mail"); without them, in development, they land in `data/mail/outbox`, and in production the sign-in page says that it cannot send mail.
 ## Mail
 
-Hooks (`src/custom/hooks.ts`) and custom code send mail with `sendMail` from `src/kit/mail.ts`. It reads SMTP settings from the environment: `SMTP_URL` (`smtp://user:password@host:587`, or `smtps://` for TLS from the start) or `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` and `SMTP_PASSWORD`, plus `MAIL_FROM` (the sender). Any provider works; give its SPF, DKIM and DMARC records to the sender's domain so the mail arrives. Without settings nothing is sent: mails are written to `data/mail/outbox` as `.eml` files, which is what development and tests look at.
+Hooks (`src/custom/hooks.ts`) and custom code send mail with `sendMail` from `src/kit/mail.ts`. It reads SMTP settings from the environment: `SMTP_URL` (`smtp://user:password@host:587`, or `smtps://` for TLS from the start) or `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` and `SMTP_PASSWORD`, plus `MAIL_FROM` (the sender). Any provider works; give its SPF, DKIM and DMARC records to the sender's domain so the mail arrives. Without settings nothing is sent: mails are written to `data/mail/outbox` as `.eml` files, which is what development and tests look at. `MAIL_MODE=outbox` keeps them there with settings too; started with `MAIL_MODE` (`outbox`, `testers` where the mail server lets only testers through, or `all`), the app says on Import what happens to the addresses in a file.
 
 ## Limits
 
-A signed-in person may make 60 changes a minute, a visitor 10 a minute per address; beyond that a change is refused with "Too many changes in a short time" until the minute is over. The numbers are in `src/kit/limit.ts` (`LIMITS`), counted in memory by the running process; sign-in attempts are limited by Better Auth itself (3 per 10 seconds). Behind a proxy that sets `X-Forwarded-For`, the address is the one the proxy saw. A request may carry at most 1 MB (a picture's limit too), said by its `Content-Length`: more is refused with 413, and a body without a length with 411 (`MAX_BODY` in `server.mjs`).
+A signed-in person may make 60 changes a minute, a visitor 10 a minute per address; beyond that a change is refused with "Too many changes in a short time" until the minute is over. The numbers are in `src/kit/limit.ts` (`LIMITS`), counted in memory by the running process; sign-in attempts are limited by Better Auth itself (3 per 10 seconds). Behind a proxy that sets `X-Forwarded-For`, the address is the one the proxy saw; an IPv6 address counts by its /64, the block one subscriber is given. When the strangers' counts fill up (50,000), those counted once make room first, and signed-in people are counted apart. A request may carry at most 1 MB (a picture's limit too), said by its `Content-Length`: more is refused with 413, and a body without a length with 411 (`MAX_BODY` in `server.mjs`).
 
 ## Custom styles
 

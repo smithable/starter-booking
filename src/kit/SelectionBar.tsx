@@ -1,12 +1,13 @@
 // Smithable app kit: what to do with the chosen records (docs/design/actions.md §9): each action
 // that fits at least one of them, with how many it applies to, and Delete. One run, all or none.
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import type { z } from "zod";
 import { Button } from "#/components/ui/button";
 import { Card } from "#/components/ui/card";
 import { ActionButton } from "./ActionButton";
 import type { AppUi, ModelUi, Options } from "./model";
 import { Overflow } from "./Overflow";
+import { refusalText } from "./refusal";
 import { type InUse, inUseFacts, TogetherDialog } from "./Together";
 import { tx, w } from "./words";
 
@@ -19,6 +20,8 @@ export interface SelectionAction {
   applies: number;
   /** What it asks for, once, for all of them. */
   ask?: { ui: ModelUi; schema: z.ZodType; loadOptions?: () => Promise<Options> };
+  /** It asks before it runs (record-documents.md §6): for several records, by its label and count. */
+  confirm?: true;
   run: (values?: Record<string, unknown>) => Promise<{ changed: number; skipped: number }>;
 }
 
@@ -33,6 +36,7 @@ export function SelectionBar({
   onDone,
   onExport,
   trash,
+  extra,
 }: {
   count: number;
   /** The records' name, one and several, e.g. ["incident", "incidents"]. */
@@ -51,6 +55,8 @@ export function SelectionBar({
   onExport?: () => void;
   /** Deleting moves the records to the trash (docs/design/trash.md), where they can be restored. */
   trash?: boolean;
+  /** More buttons for the chosen records, e.g. Merge when two are picked (intents.md §3). */
+  extra?: ReactNode;
 }) {
   const noun: [string, string] = [tx(nouns[0]), tx(nouns[1])];
   const [message, setMessage] = useState<string>();
@@ -65,12 +71,9 @@ export function SelectionBar({
   const words = (error: unknown) => {
     const text = error instanceof Error ? error.message : String(error);
     const inUse = /^in-use:(\d+)$/.exec(text);
-    const noRight = /^no-right:(.+)$/.exec(text)?.[1];
     return inUse
       ? w.stillInUse(titleOf(Number(inUse[1])))
-      : noRight
-        ? w.noRightToDelete(noRight)
-        : text;
+      : refusalText(error, text, { label: noun[0] });
   };
   const remove = async (together?: boolean) => {
     setBusy(true);
@@ -89,7 +92,7 @@ export function SelectionBar({
   };
   if (count === 0 && !message) return null;
   return (
-    <div data-kit="selection-bar" className="sticky top-0 z-20 mb-3">
+    <div data-kit="selection-bar" className="sticky top-18 z-20 mb-3 lg:top-0">
       {count > 0 && (
         <Card className="flex flex-wrap items-center gap-2 p-2 pl-4">
           <span className="mr-auto text-sm font-medium" role="status">
@@ -105,6 +108,7 @@ export function SelectionBar({
                   help={a.help}
                   concept={a.concept}
                   ask={a.ask && { ...a.ask, initial: {}, app }}
+                  {...(a.confirm ? { confirm: {} } : {})}
                   onRun={async (values) => {
                     setFailure(undefined);
                     try {
@@ -117,6 +121,7 @@ export function SelectionBar({
                   }}
                 />
               ))}
+            {extra}
             {onDelete && deletable > 0 && (
               <Button
                 type="button"
@@ -150,7 +155,7 @@ export function SelectionBar({
         aria-label={trash ? w.moveToTrash : w.delete}
         className="m-auto w-full max-w-md bg-transparent p-0 backdrop:bg-black/50"
       >
-        <Card className="space-y-4 p-card">
+        <Card className="space-y-4 rounded-xl p-card">
           <p className="font-medium">
             {(trash ? w.trashHowMany : w.deleteHowMany)(
               deletable,

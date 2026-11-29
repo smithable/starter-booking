@@ -5,12 +5,12 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "#/db";
 import { auditLog, user } from "#/db/schema";
 import { app } from "#/generated/app";
-import { pageAccess } from "#/generated/pages";
+import { pageAccess, pageUi, pageHead } from "#/generated/pages";
 import { deletePost, getPost, postUi, updatePost } from "#/generated/post";
 import { postSchema } from "#/generated/post.schema";
-import { guardPage } from "#/kit/access";
+import { guardPage } from "#/kit/page-guard";
 import { ActivityLog } from "#/kit/ActivityLog";
-import { PageHeader } from "#/kit/AppShell";
+import { BackTo, LastChange, PageHeader } from "#/kit/AppShell";
 import { ModelForm } from "#/kit/ModelForm";
 import { w } from "#/kit/words";
 import { currentViewer } from "#/lib/viewer.server";
@@ -32,7 +32,7 @@ const getHistory = createServerFn()
       .map((r) => ({
         id: r.id,
         at: r.at,
-        who: r.who === "visitor" || r.who === "the app" ? r.who : (people.get(r.who) ?? (r.who.startsWith("key:") ? w.aKey(r.who.slice(4)) : w.aRemovedUser(r.who))),
+        who: r.who === "visitor" || r.who === "the app" ? r.who : (people.get(r.who) ?? (r.who.startsWith("key:") ? w.aKey(r.who.slice(4)) : r.who.startsWith("timer:") ? w.byTimer(r.who.slice(6)) : w.aRemovedUser(r.who))),
         action: r.action,
         fields: r.fields,
         details: r.details ? Object.fromEntries(Object.entries(r.details).map(([k, v]) => [k, String(v)])) : null,
@@ -41,11 +41,14 @@ const getHistory = createServerFn()
 
 export const Route = createFileRoute("/posts/$id")({
   beforeLoad: ({ context, location }) => guardPage(pageAccess["posts"], context.viewer, location.href),
-  head: () => ({ meta: [{"title":"Posts · Stillwater Yoga"}] }),
   loader: async ({ params }) => {
     const found = await getPost({ data: Number(params.id) });
     if (!found) throw notFound();
     return { ...found, history: await getHistory({ data: Number(params.id) }) };
+  },
+  head: ({ loaderData }) => {
+    const row = loaderData?.row;
+    return pageHead("posts", row ? String(row.title || `Post #${row.id}`) : undefined);
   },
   component: PostPage,
 });
@@ -56,7 +59,9 @@ function PostPage() {
   const back = () => navigate({ to: "/posts" });
   return (
     <>
+      <BackTo to="/posts" title={pageUi["posts"].title} />
       <PageHeader title={row.title || `Post #${row.id}`} />
+      <LastChange at={history?.[0]?.at ?? row.updatedAt} who={history?.[0]?.who} app={app} />
       <ModelForm
         key={String(row.updatedAt)}
         ui={postUi}

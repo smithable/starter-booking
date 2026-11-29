@@ -18,14 +18,31 @@ function aroundToday(sample: Date, week: number): string {
   return `${moved}T${sample.toISOString().slice(11, 16)}`;
 }
 
+// Only where the door that acts as them is (src/generated/people.ts): a seeded production
+// database holds no user nobody controls.
+if (process.env.NODE_ENV !== "production" || process.env.DEMO_SIGN_IN === "1") {
+  db.insert(schema.user)
+    .values([
+      { id: "sample-maja-lindqvist", name: "Maja Lindqvist", email: "maja-lindqvist@sample.example", emailVerified: true, role: "member" },
+      { id: "sample-tomas-berg", name: "Tomas Berg", email: "tomas-berg@sample.example", emailVerified: true, role: "member" },
+      { id: "sample-reception", name: "Reception", email: "reception@sample.example", emailVerified: true, role: "staff" },
+    ])
+    .onConflictDoNothing()
+    .run();
+}
+
+// The sample users are in the database where the door that acts as them is.
+const SAMPLE_USERS = process.env.NODE_ENV !== "production" || process.env.DEMO_SIGN_IN === "1";
+
 if (db.select().from(schema.classTypes).limit(1).all().length === 0) {
   db.insert(schema.classTypes)
     .values([
-    { name: "Foundations", summary: "The basic postures, one at a time, with time to ask questions. A good first class if you have never done yoga.", level: "beginner", durationMinutes: 60 },
-    { name: "Hatha", summary: "Slow, steady postures held for a few breaths each. You leave stretched, warm and rested.", level: "allLevels", durationMinutes: 75 },
-    { name: "Vinyasa", summary: "Postures linked to the breath in a flowing sequence. Expect to move and to sweat a little.", level: "allLevels", durationMinutes: 60 },
-    { name: "Yin", summary: "Long, quiet holds on the floor that ease the joints and the mind. Bring warm socks.", level: "allLevels", durationMinutes: 75 },
-    { name: "Power flow", summary: "A strong, quick sequence for those who know the basic postures well. Arm balances and inversions included.", level: "advanced", durationMinutes: 60 },
+    { name: "Foundations", summary: "The basic postures, one at a time, with time to ask questions. A good first class if you have never done yoga, or if it has been a few years. Never more than ten mats in the room.", level: "beginner", durationMinutes: 60 },
+    { name: "Hatha", summary: "Slow, steady postures held for five breaths each, with a long rest at the end. You leave stretched, warm and rested. The morning classes start gently, for stiff backs.", level: "allLevels", durationMinutes: 75 },
+    { name: "Vinyasa", summary: "Postures linked to the breath in a flowing sequence, with music low in the background. Expect to move and to sweat a little. Every posture has an easier version on offer.", level: "allLevels", durationMinutes: 60 },
+    { name: "Yin", summary: "Long, quiet holds on the floor, three to five minutes each, that ease the hips, the back and the mind. Lights low and little talking. Bring warm socks.", level: "allLevels", durationMinutes: 75 },
+    { name: "Power flow", summary: "A strong, quick sequence for those who know the basic postures well. Arm balances and inversions included, always with a way to rest. New to yoga? Come to Vinyasa for a few weeks first.", level: "advanced", durationMinutes: 60 },
+    { name: "Restorative", summary: "Five or six postures held for several minutes, fully supported by bolsters, blocks and blankets. Good after an illness, a hard week or a long run. Nothing to push, nothing to prove.", level: "allLevels", durationMinutes: 60 },
     ])
     .run();
 }
@@ -33,9 +50,9 @@ if (db.select().from(schema.classTypes).limit(1).all().length === 0) {
 if (db.select().from(schema.instructors).limit(1).all().length === 0) {
   db.insert(schema.instructors)
     .values([
-    { name: "Emma Lindqvist", bio: "Emma has taught Hatha and Yin for twelve years. Her classes are calm, precise and full of small adjustments.", portrait: samplePicture("instructor", "0.webp", "Emma's class stretching sideways in the bright studio", true) },
-    { name: "Oskar Berg", bio: "Oskar came to yoga from distance running and teaches Vinyasa and Power flow. He likes a good playlist and a clear count.", portrait: null },
-    { name: "Aino Virtanen", bio: "Aino teaches Foundations and loves first classes. She makes sure everyone leaves knowing a few postures by name.", portrait: null },
+    { name: "Emma Lindqvist", bio: "Emma has taught Hatha and Yin for twelve years, the last six of them here. Her classes are calm and precise, with small adjustments and time to stay in each posture.\n\nShe came to yoga after a back injury from sailing, and she still thinks about the spine first.\n\n- Hatha on Monday and Saturday mornings\n- Yin on Wednesday and Sunday evenings\n\nAsk her about stiff hips, tired shoulders after a day at a desk, and how to rest without falling asleep.\n", portrait: samplePicture("instructor", "0.webp", "Emma's class stretching sideways in the bright studio", true) },
+    { name: "Oskar Berg", bio: "Oskar came to yoga from distance running, looking for a way to keep his knees. He teaches Vinyasa and Power flow, with a good playlist and a clear count.\n\nHis classes move, but he always shows the easier version of a posture first and the harder one second.\n\n- Vinyasa on Tuesday at seven and Saturday at ten\n- Power flow on Thursday at half past five\n\nIn summer he leads the evening sessions on the shore at Lilla Holmen.\n", portrait: null },
+    { name: "Aino Virtanen", bio: "Aino teaches Foundations and loves first classes. She makes sure everyone leaves knowing a few postures by name, and which ones to skip on a bad day.\n\nBefore yoga she worked for eight years as a physiotherapist's assistant, so she is good with old injuries and careful knees. She teaches in Swedish, Finnish and English.\n\n- Foundations on Monday and Thursday evenings\n- Restorative on Wednesday at lunch\n- Hatha on Friday at lunch\n", portrait: null },
     ])
     .run();
 }
@@ -49,26 +66,42 @@ if (db.select().from(schema.sessions).limit(1).all().length === 0) {
     { classTypeId: 1, instructorId: 3, startsAt: instantOf(aroundToday(new Date("2026-09-28T18:00:00Z"), 1), app.timeZone), capacity: 10 },
     { classTypeId: 3, instructorId: 2, startsAt: instantOf(aroundToday(new Date("2026-09-29T07:00:00Z"), 0), app.timeZone), capacity: 14 },
     { classTypeId: 3, instructorId: 2, startsAt: instantOf(aroundToday(new Date("2026-09-29T07:00:00Z"), 1), app.timeZone), capacity: 14 },
+    { classTypeId: 6, instructorId: 3, startsAt: instantOf(aroundToday(new Date("2026-09-30T12:00:00Z"), 0), app.timeZone), capacity: 8 },
+    { classTypeId: 6, instructorId: 3, startsAt: instantOf(aroundToday(new Date("2026-09-30T12:00:00Z"), 1), app.timeZone), capacity: 8 },
     { classTypeId: 4, instructorId: 1, startsAt: instantOf(aroundToday(new Date("2026-09-30T19:00:00Z"), 0), app.timeZone), capacity: 12 },
     { classTypeId: 4, instructorId: 1, startsAt: instantOf(aroundToday(new Date("2026-09-30T19:00:00Z"), 1), app.timeZone), capacity: 12 },
     { classTypeId: 5, instructorId: 2, startsAt: instantOf(aroundToday(new Date("2026-10-01T17:30:00Z"), 0), app.timeZone), capacity: 10 },
     { classTypeId: 5, instructorId: 2, startsAt: instantOf(aroundToday(new Date("2026-10-01T17:30:00Z"), 1), app.timeZone), capacity: 10 },
+    { classTypeId: 1, instructorId: 3, startsAt: instantOf(aroundToday(new Date("2026-10-01T19:00:00Z"), 0), app.timeZone), capacity: 10 },
+    { classTypeId: 1, instructorId: 3, startsAt: instantOf(aroundToday(new Date("2026-10-01T19:00:00Z"), 1), app.timeZone), capacity: 10 },
     { classTypeId: 2, instructorId: 3, startsAt: instantOf(aroundToday(new Date("2026-10-02T12:00:00Z"), 0), app.timeZone), capacity: 12 },
     { classTypeId: 2, instructorId: 3, startsAt: instantOf(aroundToday(new Date("2026-10-02T12:00:00Z"), 1), app.timeZone), capacity: 12 },
+    { classTypeId: 2, instructorId: 1, startsAt: instantOf(aroundToday(new Date("2026-10-03T08:30:00Z"), 0), app.timeZone), capacity: 12 },
+    { classTypeId: 2, instructorId: 1, startsAt: instantOf(aroundToday(new Date("2026-10-03T08:30:00Z"), 1), app.timeZone), capacity: 12 },
     { classTypeId: 3, instructorId: 2, startsAt: instantOf(aroundToday(new Date("2026-10-03T10:00:00Z"), 0), app.timeZone), capacity: 16 },
     { classTypeId: 3, instructorId: 2, startsAt: instantOf(aroundToday(new Date("2026-10-03T10:00:00Z"), 1), app.timeZone), capacity: 16 },
     { classTypeId: 4, instructorId: 1, startsAt: instantOf(aroundToday(new Date("2026-10-04T17:00:00Z"), 0), app.timeZone), capacity: 12 },
     { classTypeId: 4, instructorId: 1, startsAt: instantOf(aroundToday(new Date("2026-10-04T17:00:00Z"), 1), app.timeZone), capacity: 12 },
+    { classTypeId: 3, instructorId: 2, startsAt: instantOf(aroundToday(new Date("2026-09-29T18:30:00Z"), 0), app.timeZone), capacity: 14 },
+    { classTypeId: 3, instructorId: 2, startsAt: instantOf(aroundToday(new Date("2026-09-29T18:30:00Z"), 1), app.timeZone), capacity: 14 },
     ])
     .run();
+}
+
+if (db.select().from(schema.bookings).limit(1).all().length === 0) {
+  const rows: (typeof schema.bookings.$inferInsert)[] = [
+      ...(SAMPLE_USERS ? [{ sessionId: 23, attendeeId: "sample-maja-lindqvist" }] : []),
+      ...(SAMPLE_USERS ? [{ sessionId: 24, attendeeId: "sample-maja-lindqvist" }] : []),
+  ];
+  if (rows.length) db.insert(schema.bookings).values(rows).run();
 }
 
 if (db.select().from(schema.posts).limit(1).all().length === 0) {
   db.insert(schema.posts)
     .values([
-    { title: "Morning classes are back", address: "morning-classes", summary: "From October the studio opens at seven on weekdays. Start the day with Vinyasa or Hatha before work.", cover: samplePicture("post", "1.webp", "A rolled-up yoga mat and a water bottle on a wooden floor by a window", true), body: "From October the studio opens at **seven** on weekdays.\n\n- Monday and Wednesday: Hatha with Emma\n- Tuesday and Thursday: Vinyasa with Oskar\n\nBooking opens a week ahead, as always.\n", publishedOn: "2026-09-21", status: "published" },
-    { title: "What to bring to your first class", address: "first-class", summary: "Comfortable clothes and a bottle of water are all you need. We lend mats, blocks and blankets for free.", cover: samplePicture("post", "0.webp", "Three people stretching sideways in a bright room", true), body: "Come ten minutes early so we can show you around.\n\nWear something you can move in, and bring water. Mats, blocks and blankets are on the shelf by the door.\n", publishedOn: "2026-09-07", status: "published" },
-    { title: "Summer sessions by the sea", address: "summer-by-the-sea", summary: "All of August we met on the shore at Lilla Holmen at sunset. Thank you to everyone who came along.", cover: samplePicture("post", "2.webp", "A runner on a path by the sea at sunset", true), body: "Forty evenings, one canceled for rain. We will be back next summer.\n", publishedOn: "2026-08-31", status: "published" },
+    { title: "Morning classes are back", address: "morning-classes", summary: "From October there are early classes again, with Vinyasa at seven on Tuesdays and Hatha on Monday and Saturday mornings. Start the day on the mat before work.", cover: samplePicture("post", "1.webp", "A rolled-up yoga mat and a water bottle on a wooden floor by a window", true), body: "From October the studio opens early again, so you can practise before work.\n\n- **Monday at 8:00**: Hatha with Emma, 75 minutes, gentle on stiff backs\n- **Tuesday at 7:00**: Vinyasa with Oskar, done by eight\n- **Saturday at 8:30**: Hatha with Emma, new this autumn\n\nThe front door opens fifteen minutes before the first class. There is tea in the hall afterwards, and the showers are free for everyone who books.\n\nBooking opens a week ahead, as always. The early classes fill up first, so book on the day the week opens if you can.\n", publishedOn: "2026-09-21", status: "published" },
+    { title: "What to bring to your first class", address: "first-class", summary: "Comfortable clothes and a bottle of water are all you need. We lend mats, blocks and blankets for free, and the teacher shows you around before the class.", cover: samplePicture("post", "0.webp", "Three people stretching sideways in a bright room", true), body: "Come ten minutes early so we can show you around and find you a spot in the room.\n\n**What to wear.** Something you can move and stretch in. Leggings or soft trousers and a T-shirt are fine. We practise barefoot.\n\n**What to bring.** A bottle of water. If you have a mat of your own, bring it. If not, ours are on the shelf by the door, with blocks, straps and blankets. We wash the mats every evening.\n\n**Before the class.** Eat lightly, or not at all in the two hours before. Tell the teacher about an injury, a recent operation or a pregnancy. There is always another way to do a posture.\n\n**After the class.** Stay for a cup of tea if you like. Many book their next class before they leave.\n", publishedOn: "2026-09-07", status: "published" },
+    { title: "Summer sessions by the sea", address: "summer-by-the-sea", summary: "Every weekday evening in August we met on the shore at Lilla Holmen at sunset. Twenty-one evenings, one cancelled for rain. Thank you to everyone who came along.", cover: samplePicture("post", "2.webp", "A runner on a path by the sea at sunset", true), body: "Every weekday evening in August we rolled out the mats on the grass at Lilla Holmen, a short walk from the studio. Twenty-one evenings, one cancelled for rain and one cut short by mosquitoes.\n\nOn a calm evening we were thirty on the shore. Oskar led most of the flows, and Emma took the Friday Yin with the last of the sun on the water.\n\nThank you to everyone who helped carry mats and blankets down from the studio. We will be back next summer, from the first week of June if the weather allows.\n", publishedOn: "2026-08-31", status: "published" },
     ])
     .run();
 }

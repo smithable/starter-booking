@@ -5,11 +5,13 @@
 // "Stillwater Yoga <hello@stillwater.ax>". Without SMTP settings nothing leaves the machine: each
 // mail is written to DATA_DIR/mail/outbox as a .eml file, which is how development and the tests
 // see what would have been sent. In production that also happens, with a warning, so a hook
-// never fails a request over a missing mail setting.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+// never fails a request over a missing mail setting. MAIL_MODE=outbox keeps every mail there with
+// SMTP settings too (any MAIL_MODE but testers or all), and Import says so (mailMode).
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createTransport } from "nodemailer";
 import { log } from "./log.server";
+import { ownDataDir } from "./visitor";
 
 export interface Mail {
   to: string | string[];
@@ -24,12 +26,37 @@ export interface Mail {
   references?: string;
 }
 
-/** Where mails go without SMTP settings. */
-export const OUTBOX = join(process.env.DATA_DIR ?? "data", "mail", "outbox");
+/** Where mails go without SMTP settings: in a demo, the visitor's own (src/kit/visitor.ts). */
+const outboxDir = () => join(ownDataDir(), "mail", "outbox");
+
+/**
+ * How long the mail server may take before the outbox goes on and tries the mail again later (the
+ * review, 2026-10-30): to connect, to greet, and between replies; the transport's own timeouts, so
+ * a mail given up on is not still delivered in the background. An address's own wins.
+ */
+const WAITS = { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 30_000 };
+
+/**
+ * MAIL_MODE unset sends as before. testers or all send too; any other value, a blank or mistyped
+ * one included (outbox, " all"), keeps every mail in the outbox: an unclear setting fails closed.
+ */
+const sends = (mode = process.env.MAIL_MODE) =>
+  mode === undefined || mode === "testers" || mode === "all";
 
 function smtp() {
   const env = process.env;
-  if (env.SMTP_URL) return env.SMTP_URL;
+  if (!sends()) return undefined;
+  if (env.SMTP_URL) {
+    // An SMTP_URL that is no address sends nothing: the mail is held, as Import says, and logged.
+    const url = URL.parse(env.SMTP_URL);
+    if (!url) {
+      log.error("SMTP_URL is not an address: mail is held in the outbox");
+      return undefined;
+    }
+    for (const [key, ms] of Object.entries(WAITS))
+      if (!url.searchParams.has(key)) url.searchParams.set(key, String(ms));
+    return url.toString();
+  }
   if (env.SMTP_HOST)
     return {
       host: env.SMTP_HOST,
@@ -41,13 +68,27 @@ function smtp() {
       // ask for it with ?requireTLS=true.)
       requireTLS: env.SMTP_PORT !== "465",
       ...(env.SMTP_USER ? { auth: { user: env.SMTP_USER, pass: env.SMTP_PASSWORD ?? "" } } : {}),
+      ...WAITS,
     };
   return undefined;
 }
 
-/** Whether mail leaves the machine: the app has SMTP settings. */
+/** Whether mail leaves the machine: the app has SMTP settings, and no MAIL_MODE that holds it. */
 export function mailConfigured(): boolean {
   return smtp() !== undefined;
+}
+
+/**
+ * The mail mode the app was started with (MAIL_MODE), for whoever imports addresses to see before
+ * they go in: "held" (kept in the outbox, nobody mailed), "testers" (only the testers its mail
+ * server lets through) or "all". Nothing when MAIL_MODE is not set; outbox, an unknown value, or an
+ * app without SMTP settings is held, and smtp() keeps those mails in the outbox.
+ */
+export function mailMode(): "held" | "testers" | "all" | undefined {
+  const mode = process.env.MAIL_MODE;
+  if (mode === undefined) return undefined;
+  if (mode !== "testers" && mode !== "all") return "held";
+  return mailConfigured() ? mode : "held";
 }
 
 /** Sends a mail, or writes it to the outbox when the app has no SMTP settings. */
@@ -66,16 +107,23 @@ export async function sendMail(mail: Mail): Promise<void> {
   }
   const transport = createTransport({ streamTransport: true, buffer: true, newline: "unix" });
   const info = await transport.sendMail(message);
-  mkdirSync(OUTBOX, { recursive: true });
+  mkdirSync(outboxDir(), { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const id = String(info.messageId)
     .replace(/[^\w.-]/g, "")
     .slice(0, 40);
-  writeFileSync(join(OUTBOX, `${stamp}-${id}.eml`), info.message as Buffer);
+  // Written under a hidden name and renamed into place, so a reader of the folder never takes a
+  // half-written mail (readers take *.eml only).
+  const name = `${stamp}-${id}.eml`;
+  writeFileSync(join(outboxDir(), `.${name}.tmp`), info.message as Buffer);
+  renameSync(join(outboxDir(), `.${name}.tmp`), join(outboxDir(), name));
   if (process.env.NODE_ENV === "production")
-    log.warn("A mail was not sent: no SMTP settings (SMTP_URL, or SMTP_HOST and the others)", {
-      kept: OUTBOX,
-    });
+    log.warn(
+      sends()
+        ? "A mail was not sent: no SMTP settings (SMTP_URL, or SMTP_HOST and the others)"
+        : "A mail was held in the outbox: MAIL_MODE is neither testers nor all",
+      { kept: outboxDir() },
+    );
 }
 
 /** The mails in the outbox, oldest first, as tests read them: the headers and the text body. */
@@ -91,14 +139,14 @@ export function outbox(): {
 }[] {
   let files: string[];
   try {
-    files = readdirSync(OUTBOX)
+    files = readdirSync(outboxDir())
       .filter((f) => f.endsWith(".eml"))
       .sort();
   } catch {
     return [];
   }
   return files.map((file) => {
-    const raw = readFileSync(join(OUTBOX, file), "utf8");
+    const raw = readFileSync(join(outboxDir(), file), "utf8");
     const at = raw.indexOf("\n\n");
     const headers = raw.slice(0, at);
     const header = (name: string) =>

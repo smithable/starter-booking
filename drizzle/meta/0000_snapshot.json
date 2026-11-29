@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "12cfe958-b6bf-414f-8383-b1987027b8df",
+  "id": "3c76ad17-2b22-423e-b510-0797f91d8f5d",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "account": {
@@ -261,8 +261,8 @@
           "notNull": true,
           "autoincrement": false
         },
-        "owner_id": {
-          "name": "owner_id",
+        "attendee_id": {
+          "name": "attendee_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -284,10 +284,10 @@
         }
       },
       "indexes": {
-        "bookings_ownerId_sessionId_unique": {
-          "name": "bookings_ownerId_sessionId_unique",
+        "bookings_attendeeId_sessionId_unique": {
+          "name": "bookings_attendeeId_sessionId_unique",
           "columns": [
-            "owner_id",
+            "attendee_id",
             "session_id"
           ],
           "isUnique": true
@@ -307,12 +307,12 @@
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
-        "bookings_owner_id_user_id_fk": {
-          "name": "bookings_owner_id_user_id_fk",
+        "bookings_attendee_id_user_id_fk": {
+          "name": "bookings_attendee_id_user_id_fk",
           "tableFrom": "bookings",
           "tableTo": "user",
           "columnsFrom": [
-            "owner_id"
+            "attendee_id"
           ],
           "columnsTo": [
             "id"
@@ -387,7 +387,15 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "class_types_owner_id_idx": {
+          "name": "class_types_owner_id_idx",
+          "columns": [
+            "owner_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "class_types_owner_id_user_id_fk": {
           "name": "class_types_owner_id_user_id_fk",
@@ -460,7 +468,15 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "instructors_owner_id_idx": {
+          "name": "instructors_owner_id_idx",
+          "columns": [
+            "owner_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "instructors_owner_id_user_id_fk": {
           "name": "instructors_owner_id_user_id_fk",
@@ -533,7 +549,15 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "messages_owner_id_idx": {
+          "name": "messages_owner_id_idx",
+          "columns": [
+            "owner_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "messages_owner_id_user_id_fk": {
           "name": "messages_owner_id_user_id_fk",
@@ -581,14 +605,14 @@
           "name": "model",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         },
         "record_id": {
           "name": "record_id",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         },
         "target": {
@@ -693,14 +717,14 @@
           "name": "model",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         },
         "record_id": {
           "name": "record_id",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         },
         "to": {
@@ -894,6 +918,13 @@
             "address"
           ],
           "isUnique": true
+        },
+        "posts_owner_id_idx": {
+          "name": "posts_owner_id_idx",
+          "columns": [
+            "owner_id"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -1078,7 +1109,29 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "sessions_owner_id_idx": {
+          "name": "sessions_owner_id_idx",
+          "columns": [
+            "owner_id"
+          ],
+          "isUnique": false
+        },
+        "sessions_class_type_id_idx": {
+          "name": "sessions_class_type_id_idx",
+          "columns": [
+            "class_type_id"
+          ],
+          "isUnique": false
+        },
+        "sessions_instructor_id_idx": {
+          "name": "sessions_instructor_id_idx",
+          "columns": [
+            "instructor_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "sessions_class_type_id_class_types_id_fk": {
           "name": "sessions_class_type_id_class_types_id_fk",
@@ -1120,6 +1173,76 @@
           "onUpdate": "no action"
         }
       },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "timer_runs": {
+      "name": "timer_runs",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "timer": {
+          "name": "timer",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "record": {
+          "name": "record",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "due": {
+          "name": "due",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "ran_at": {
+          "name": "ran_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tries": {
+          "name": "tries",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        }
+      },
+      "indexes": {
+        "timer_runs_once": {
+          "name": "timer_runs_once",
+          "columns": [
+            "timer",
+            "record",
+            "due"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
@@ -1168,6 +1291,14 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "attached": {
+          "name": "attached",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
         },
         "at": {
           "name": "at",
@@ -1244,6 +1375,20 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'member'"
+        },
+        "timezone": {
+          "name": "timezone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "clock": {
+          "name": "clock",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         },
         "created_at": {
           "name": "created_at",

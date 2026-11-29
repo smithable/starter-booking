@@ -12,7 +12,7 @@ import { writeAllowed } from "#/kit/limit";
 import { currentViewer } from "#/lib/viewer.server";
 import { postSchema } from "./post.schema";
 
-export type { PostValues } from "./post.schema";
+export type { PostSettable, PostValues } from "./post.schema";
 
 /** The viewer about to write, counted against how often one may (see src/kit/limit.ts). */
 async function writer() {

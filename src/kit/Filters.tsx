@@ -7,7 +7,25 @@ import { useEffect, useId, useState } from "react";
 import { Button } from "#/components/ui/button";
 import { Input, Label } from "#/components/ui/input";
 import { cn } from "#/lib/utils";
+import { AiMarked, type PictureKind } from "./AiMark";
+import { Combobox } from "./Combobox";
+import { withDefaults } from "./params";
 import { tx, w } from "./words";
+import { RELATIVE, type Relative } from "./zoned";
+
+/** A relative date in words. */
+const relativeWord = (value: Relative) =>
+  ({
+    upcoming: w.upcoming,
+    past: w.past,
+    today: w.today,
+    thisWeek: w.thisWeek,
+    thisMonth: w.thisMonth,
+    lastMonth: w.lastMonth,
+    thisYear: w.thisYear,
+  })[value];
+const isRelative = (value: string | undefined): value is Relative =>
+  (RELATIVE as readonly string[]).includes(value ?? "");
 
 export interface FilterUi {
   /** The field's name: its key in the address. */
@@ -20,9 +38,27 @@ export interface FilterUi {
    * has not read, for those signed in).
    */
   kind: "chips" | "range" | "toggle" | "mine" | "person" | "unread";
-  options?: { value: string; label: string }[];
+  /** A choice's value and name; a related record's picture, for its chip (chips). */
+  options?: {
+    value: string;
+    label: string;
+    picture?: string;
+    generated?: boolean;
+    kind?: PictureKind;
+  }[];
+  /** Every value as a chip however many there are, never a list to pick from (filters.look: chips). */
+  chips?: boolean;
+  /**
+   * A reference with too many records to list (A 208): found as the person types, one chosen;
+   * `options` then holds only the chosen record, named.
+   */
+  search?: (text: string) => Promise<{ value: string; label: string }[]>;
   /** A range's inputs: numbers, amounts (in the currency's units) or dates. */
   input?: "number" | "date";
+  /** A date range's chips, where not every relative value fits (a dashboard's period). */
+  relative?: readonly Relative[];
+  /** Folded behind "More filters" when the list is first reached (the ux file's shown). */
+  folded?: boolean;
 }
 
 export interface SortUi {
@@ -33,12 +69,19 @@ export interface SortUi {
 /** A filter's state in the address: chips as "a,b", a range as "from..to", a toggle as "true". */
 export type FilterValues = Record<string, string | undefined>;
 
+/** What a click changes, worked out from the values in force when it is applied. */
+export type FilterChange = (now: Record<string, unknown>) => FilterValues & { sort?: string };
+
+/** Chips' "a,b" as a set. */
+const picks = (value: string | undefined) => new Set((value ?? "").split(",").filter(Boolean));
+
 export function Filters({
   filters: given,
   values,
   sorts = [],
   sort,
   signedIn = false,
+  defaults = {},
   onChange,
 }: {
   filters: FilterUi[];
@@ -47,7 +90,14 @@ export function Filters({
   sort?: string;
   /** Whether the viewer is signed in: only then is there a "Mine". */
   signedIn?: boolean;
-  onChange: (next: FilterValues & { sort?: string }) => void;
+  /** The page's default filters: clearing one writes "all", so the default stays away. */
+  defaults?: Record<string, string>;
+  /**
+   * `next` is every value as drawn, with the change; `change` works out the change alone from
+   * the values in force. A page puts `change(now)` on the address's `now`, so a second click
+   * before the redraw keeps the first, also on another chip of the same filter.
+   */
+  onChange: (next: FilterValues & { sort?: string }, change: FilterChange) => void;
 }) {
   // The labels in the language now (languages.md §4).
   const filters = given.map((f) => ({
@@ -56,11 +106,27 @@ export function Filters({
     ...(f.options ? { options: f.options.map((o) => ({ ...o, label: tx(o.label) })) } : {}),
   }));
   const [open, setOpen] = useState(false);
+  // The ux file's shown: the other filters wait behind "More filters", unless one has a value.
+  const [more, setMore] = useState(false);
   const id = useId();
   const shown = filters.filter((f) => (f.kind !== "mine" && f.kind !== "unread") || signedIn);
-  const active = shown.filter((f) => values[f.name]);
-  const set = (name: string, value: string | undefined) =>
-    onChange({ ...values, [name]: value || undefined, sort });
+  // What is in force: the address, with the page's defaults where it says nothing. The address
+  // is written back as it is, so a default stays implicit and a cleared one ("all") stays cleared.
+  const effective = withDefaults(values, defaults);
+  const active = shown.filter((f) => effective[f.name]);
+  const folded = shown.filter((f) => f.folded && !effective[f.name]);
+  const visible = more ? shown : shown.filter((f) => !folded.includes(f));
+  const send = (change: FilterChange) => onChange({ ...values, sort, ...change(values) }, change);
+  const written = (name: string, value: string | undefined) => ({
+    [name]: value || (defaults[name] !== undefined ? "all" : undefined),
+  });
+  const set = (name: string, value: string | undefined) => send(() => written(name, value));
+  // Chips add to what is chosen, so what is chosen is read from the values in force.
+  const alter = (name: string, change: (chosen: Set<string>) => Set<string>) =>
+    send((now) => {
+      const chosen = picks(withDefaults(now as FilterValues, defaults)[name]);
+      return written(name, [...change(chosen)].join(",") || undefined);
+    });
   return (
     <div data-kit="filters" className="mb-6 space-y-3">
       {/* Phones: the Filters button and the sort, the filters under them; wider: the filters, then the sort. */}
@@ -86,7 +152,10 @@ export function Filters({
             <select
               id={`${id}-sort`}
               value={sort ?? ""}
-              onChange={(e) => onChange({ ...values, sort: e.target.value || undefined })}
+              onChange={(e) => {
+                const sort = e.target.value || undefined;
+                send(() => ({ sort }));
+              }}
               className="h-control rounded-md border border-input bg-card px-3 text-sm"
             >
               <option value="">{w.newestFirst}</option>
@@ -106,14 +175,26 @@ export function Filters({
               open ? "flex" : "hidden",
             )}
           >
-            {shown.map((f) => (
+            {visible.map((f) => (
               <Filter
                 key={f.name}
                 filter={f}
-                value={values[f.name]}
+                value={effective[f.name]}
                 onChange={(v) => set(f.name, v)}
+                onAlter={(change) => alter(f.name, change)}
               />
             ))}
+            {folded.length > 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                aria-expanded={more}
+                onClick={() => setMore(!more)}
+                className="self-end"
+              >
+                {more ? w.fewerFilters : w.moreFilters}
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -124,16 +205,27 @@ export function Filters({
               key={f.name}
               className="inline-flex items-center gap-1 rounded-full bg-accent py-1 pr-1 pl-3 text-sm text-accent-foreground"
             >
-              {f.label}: {describe(f, values[f.name] as string)}
-              {/* Only the × removes it, not a click on its words. */}
-              <button
-                type="button"
-                aria-label={w.removeFilter(f.label)}
-                onClick={() => set(f.name, undefined)}
-                className="cursor-pointer rounded-full p-0.5 outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <X aria-hidden className="size-4" />
-              </button>
+              {f.label}: {describe(f, effective[f.name] as string)}
+              {/* The page's default, in force without being chosen: All shows every record. */}
+              {defaults[f.name] !== undefined && values[f.name] === undefined ? (
+                <button
+                  type="button"
+                  onClick={() => set(f.name, undefined)}
+                  className="cursor-pointer rounded-full px-2 py-0.5 font-semibold underline-offset-4 pointer-coarse:min-h-11 pointer-coarse:min-w-11 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {w.all}
+                </button>
+              ) : (
+                /* Only the × removes it, not a click on its words. */
+                <button
+                  type="button"
+                  aria-label={w.removeFilter(f.label)}
+                  onClick={() => set(f.name, undefined)}
+                  className="inline-flex cursor-pointer items-center justify-center rounded-full p-0.5 outline-none pointer-coarse:size-11 hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <X aria-hidden className="size-4" />
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -146,13 +238,24 @@ function Filter({
   filter,
   value,
   onChange,
+  onAlter,
 }: {
   filter: FilterUi;
   value: string | undefined;
   onChange: (value: string | undefined) => void;
+  /** Chips and the person list: a change to the chosen set. */
+  onAlter: (change: (chosen: Set<string>) => Set<string>) => void;
 }) {
   const id = useId();
-  const chosen = new Set((value ?? "").split(",").filter(Boolean));
+  // The record just chosen in a search, named by the field itself until the list's answer has it.
+  const [chose, setChose] = useState("");
+  const chosen = picks(value);
+  // One chip flips from what is in force: a second click before the redraw undoes the first.
+  const toggle = (one: string) =>
+    onAlter((now) => {
+      if (!now.delete(one)) now.add(one);
+      return now;
+    });
   if (filter.kind === "mine" || filter.kind === "unread") {
     const on = filter.kind === "mine" ? "mine" : "1";
     return (
@@ -184,10 +287,42 @@ function Filter({
       </div>
     );
   if (filter.kind === "range") return <Range filter={filter} value={value} onChange={onChange} />;
+  if (filter.search) {
+    // An id the viewer may not read, or that no longer exists, filters nothing: said so.
+    const known = value
+      ?.split(",")
+      .find((v) => v === chose || filter.options?.some((o) => o.value === v));
+    const lost = !!value && !known;
+    return (
+      <div className="flex flex-col gap-1">
+        <Label htmlFor={id}>{filter.label}</Label>
+        <div className="w-60">
+          <Combobox
+            id={id}
+            value={known ?? ""}
+            options={filter.options ?? []}
+            required={false}
+            invalid={lost}
+            describedBy={lost ? `${id}-lost` : undefined}
+            search={filter.search}
+            onChange={(v) => {
+              setChose(v);
+              onChange(v || undefined);
+            }}
+          />
+        </div>
+        {lost && (
+          <p id={`${id}-lost`} className="text-xs text-muted-foreground">
+            {w.notFound}
+          </p>
+        )}
+      </div>
+    );
+  }
   // A person (record-rules.md §6): Mine and Unassigned, then the people as chips, or a list to
   // pick one from when there are many.
   const people = filter.kind === "person" ? (filter.options ?? []) : [];
-  const many = people.length > 8;
+  const many = !filter.chips && people.length > 8;
   const options =
     filter.kind === "person"
       ? [
@@ -209,12 +344,7 @@ function Filter({
                 key={o.value}
                 type="button"
                 aria-pressed={on}
-                onClick={() => {
-                  const next = new Set(chosen);
-                  if (on) next.delete(o.value);
-                  else next.add(o.value);
-                  onChange([...next].join(",") || undefined);
-                }}
+                onClick={() => toggle(o.value)}
                 className={cn(
                   "rounded-full border px-3 py-1 text-sm",
                   on
@@ -230,9 +360,12 @@ function Filter({
             aria-label={filter.label}
             value={picked}
             onChange={(e) => {
-              const next = new Set<string>([...chosen].filter((v) => v === "me" || v === "none"));
-              if (e.target.value) next.add(e.target.value);
-              onChange([...next].join(",") || undefined);
+              const person = e.target.value;
+              onAlter((now) => {
+                const next = new Set<string>([...now].filter((v) => v === "me" || v === "none"));
+                if (person) next.add(person);
+                return next;
+              });
             }}
             className="h-control max-w-60 rounded-md border border-input bg-card px-3 text-sm"
           >
@@ -248,7 +381,7 @@ function Filter({
     );
   }
   // Many values read better as a list to pick one from than as a row of chips.
-  if (filter.kind !== "person" && options.length > 8)
+  if (!filter.chips && filter.kind !== "person" && options.length > 8)
     return (
       <div className="flex flex-col gap-1">
         <Label htmlFor={id}>{filter.label}</Label>
@@ -278,17 +411,18 @@ function Filter({
               key={o.value}
               type="button"
               aria-pressed={on}
-              onClick={() => {
-                const next = new Set(chosen);
-                if (on) next.delete(o.value);
-                else next.add(o.value);
-                onChange([...next].join(",") || undefined);
-              }}
+              onClick={() => toggle(o.value)}
               className={cn(
-                "rounded-full border px-3 py-1 text-sm",
+                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm",
+                o.picture && "pl-1",
                 on ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-hover",
               )}
             >
+              {o.picture && (
+                <AiMarked generated={o.generated} kind={o.kind} tiny className="shrink-0">
+                  <img src={o.picture} alt="" className="size-6 rounded-full object-cover" />
+                </AiMarked>
+              )}
               {o.label}
             </button>
           );
@@ -309,7 +443,8 @@ function Range({
   onChange: (value: string | undefined) => void;
 }) {
   const id = useId();
-  const [from = "", to = ""] = (value ?? "").split("..");
+  const relative = isRelative(value) ? value : undefined;
+  const [from = "", to = ""] = relative ? [] : (value ?? "").split("..");
   const [text, setText] = useState({ from, to });
   // A change from elsewhere (its chip removed, the address changed) replaces what was typed, or
   // the typed range would come straight back; the range this field sent itself does not.
@@ -320,7 +455,8 @@ function Range({
   }
   useEffect(() => {
     const next = text.from || text.to ? `${text.from}..${text.to}` : undefined;
-    if (next === value) return;
+    // A relative value stays until a date is typed.
+    if (next === value || (relative && !next)) return;
     const timer = setTimeout(() => {
       setSeen((s) => ({ ...s, sent: next }));
       onChange(next);
@@ -331,6 +467,29 @@ function Range({
   return (
     <fieldset className="space-y-1">
       <legend className="text-sm font-semibold">{filter.label}</legend>
+      {filter.input === "date" && (
+        <div className="flex flex-wrap gap-2">
+          {(filter.relative ?? RELATIVE).map((r) => (
+            <button
+              key={r}
+              type="button"
+              aria-pressed={relative === r}
+              onClick={() => {
+                setText({ from: "", to: "" });
+                onChange(relative === r ? undefined : r);
+              }}
+              className={cn(
+                "rounded-full border px-3 py-1 text-sm",
+                relative === r
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "bg-card hover:bg-hover",
+              )}
+            >
+              {relativeWord(r)}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex items-center gap-2">
         <Label htmlFor={`${id}-from`} className="sr-only">
           {w.rangeFrom(filter.label)}
@@ -365,6 +524,7 @@ function describe(filter: FilterUi, value: string): string {
   if (filter.kind === "mine" || filter.kind === "unread") return w.yes;
   if (filter.kind === "toggle") return value === "true" ? w.yes : w.no;
   if (filter.kind === "range") {
+    if (isRelative(value)) return relativeWord(value);
     const [from, to] = value.split("..");
     return from && to ? `${from}–${to}` : from ? w.fromValue(from) : w.upToValue(to);
   }
@@ -379,7 +539,7 @@ function describe(filter: FilterUi, value: string): string {
   ] as [string, string][]);
   return value
     .split(",")
-    .map((v) => labels.get(v) ?? v)
+    .map((v) => labels.get(v) ?? (filter.search ? w.notFound : v))
     .join(", ");
 }
 

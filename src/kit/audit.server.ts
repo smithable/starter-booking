@@ -38,9 +38,10 @@ export function audit(
   tx: Writer,
   viewer: Pick<Viewer, "id" | "role"> | null,
   line: AuditLine,
-): void {
+): number | undefined {
   const trace = traceDetails();
-  tx.insert(auditLog)
+  const written = tx
+    .insert(auditLog)
     .values({
       trace: trace?.traceId,
       who: viewer?.id ?? (trace ? "visitor" : "the app"),
@@ -55,7 +56,9 @@ export function audit(
       // A change asked for through Ask says so (assistant.md §7).
       details: trace?.through ? { ...line.details, through: trace.through } : line.details,
     })
-    .run();
+    .run() as { lastInsertRowid?: number | bigint } | undefined;
+  // The line's id, for what refers to it later (an import's undo).
+  return written?.lastInsertRowid === undefined ? undefined : Number(written.lastInsertRowid);
 }
 
 /** Of the keys a change set, those whose value is not what it was: dates and lists by value. */
@@ -116,6 +119,21 @@ export function forgetInLog(viewer: Viewer | null, target: Forgotten): number {
             .update(auditLog)
             .set(blank)
             .where(and(eq(auditLog.model, target.model), eq(auditLog.recordId, target.record)))
+            .run().changes +
+          // A merge's line keeps the kept record's values from before and after it (intents.md
+          // §3): they go when either of the two is forgotten.
+          tx
+            .update(auditLog)
+            .set({ details: sql`json_remove(${auditLog.details}, '$.before', '$.after')` })
+            .where(
+              and(
+                eq(auditLog.model, target.model),
+                sql`${auditLog.action} in ('merged', 'merged, kept')`,
+                // Only lines that still hold values: one forgotten before is not counted again.
+                sql`(json_type(${auditLog.details}, '$.before') is not null or json_type(${auditLog.details}, '$.after') is not null)`,
+                sql`(${auditLog.recordId} = ${target.record} or json_extract(${auditLog.details}, '$.into') = ${target.record})`,
+              ),
+            )
             .run().changes;
     audit(tx, viewer, {
       action: "forgotten in the log",

@@ -10,9 +10,10 @@ import { sessionAccess, sessionData } from "./session.server";
 import { bookingAccess } from "./booking.server";
 import { writeAllowed } from "#/kit/limit";
 import { currentViewer } from "#/lib/viewer.server";
+import { asPerson } from "#/kit/person-time.server";
 import { sessionSchema } from "./session.schema";
 
-export type { SessionValues } from "./session.schema";
+export type { SessionSettable, SessionValues } from "./session.schema";
 
 /** The viewer about to write, counted against how often one may (see src/kit/limit.ts). */
 async function writer() {
@@ -26,13 +27,14 @@ export type SessionRow = typeof schema.sessions.$inferSelect & {
   classType?: { id: number; name: string } | null;
   instructor?: { id: number; name: string } | null;
   placesLeft?: unknown;
+  $name?: string;
 };
 
 export const sessionUi: RecordUi<SessionRow> = {
   model: "Session",
   label: "Session",
   pluralLabel: "Sessions",
-  titleField: "id",
+  titleField: "$name",
   columns: ["classTypeId", "instructorId", "startsAt", "capacity", "placesLeft"],
   fields: [
     {
@@ -105,7 +107,7 @@ export const getSession = createServerFn()
 
 /** Choices for fields that refer to a session. */
 export const sessionOptions = createServerFn().handler(async () =>
-  sessionData.options(await currentViewer()),
+  asPerson(async () => sessionData.options(await currentViewer())),
 );
 
 export const createSession = createServerFn({ method: "POST" })

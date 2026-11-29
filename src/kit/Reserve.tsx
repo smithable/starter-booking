@@ -6,6 +6,8 @@ import { CircleAlert, CircleCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, buttonVariants } from "#/components/ui/button";
 import { AppLink } from "./AppLink";
+import { textMarker } from "./model";
+import { clockText, dateText, whenAt } from "./time-text";
 import { w } from "./words";
 
 export interface Places {
@@ -15,6 +17,18 @@ export interface Places {
   mine?: number;
   canBook: boolean;
   signedIn: boolean;
+  /** When booking closes and when cancelling does (ISO times), where the capacity says so. */
+  closesAt?: string | null;
+  cancelUntilAt?: string | null;
+}
+
+/** A deadline in the app's time zone: its time alone today, its day and time otherwise. */
+function deadline(iso: string, appZone: string | undefined): string {
+  const at = whenAt(iso, appZone);
+  const today = whenAt(new Date(), appZone);
+  return at.year === today.year && at.month === today.month && at.day === today.day
+    ? clockText(at.hour, at.minute)
+    : dateText(at, { weekday: "short", time: true });
 }
 
 export function Reserve({
@@ -26,6 +40,8 @@ export function Reserve({
   cancelLabel = w.cancelBooking,
   fullLabel = w.full,
   bookedLabel = w.youAreBooked,
+  texts,
+  timeZone,
 }: {
   /** The record whose places these are (the session). */
   id: number;
@@ -37,6 +53,10 @@ export function Reserve({
   cancelLabel?: string;
   fullLabel?: string;
   bookedLabel?: string;
+  /** Where the labels are in the content file, for the preview's Select (models.<Model>.reserve). */
+  texts?: string;
+  /** The app's time zone, for the deadlines. */
+  timeZone?: string;
 }) {
   const [places, setPlaces] = useState<Places | null>();
   const [busy, setBusy] = useState(false);
@@ -59,9 +79,13 @@ export function Reserve({
       setFailure(
         message === "full"
           ? w.lastPlaceTaken
-          : message.startsWith(w.tooMany("\0").split("\0")[0] ?? "")
-            ? message
-            : w.tryAgain,
+          : message === "closed"
+            ? w.bookingClosed
+            : message === "cancel-closed"
+              ? w.cancellingClosed
+              : message.startsWith(w.tooMany("\0").split("\0")[0] ?? "")
+                ? message
+                : w.tryAgain,
       );
     } finally {
       setAsking(false);
@@ -73,19 +97,28 @@ export function Reserve({
   const here =
     typeof window === "undefined" ? "/" : window.location.pathname + window.location.search;
   const full = places.left === 0;
+  // The capacity's deadlines (the booking starter: until the class starts): said before them,
+  // and past them the button goes and the sentence says when it closed.
+  const past = (iso?: string | null) => Boolean(iso && Date.parse(iso) <= Date.now());
+  const bookingClosed = past(places.closesAt);
+  const cancellingClosed = past(places.cancelUntilAt);
+  const note = (text: string) => <p className="text-sm text-muted-foreground">{text}</p>;
+  const mark = (key: string) => (texts ? textMarker(`${texts}.${key}`) : {});
 
   return (
     <div data-kit="reserve" className="space-y-3">
       <p className="font-semibold tabular-nums">
-        {full ? fullLabel : w.placesLeft(places.left, places.max)}
+        {full ? <span {...mark("full")}>{fullLabel}</span> : w.placesLeft(places.left, places.max)}
       </p>
       {places.mine !== undefined ? (
         <div className="space-y-3">
           <p className="flex items-center gap-2 text-success">
             <CircleCheck aria-hidden className="size-5 shrink-0" />
-            {bookedLabel}
+            <span {...mark("booked")}>{bookedLabel}</span>
           </p>
-          {asking ? (
+          {cancellingClosed && places.cancelUntilAt ? (
+            note(w.cancellingClosedAt(deadline(places.cancelUntilAt, timeZone)))
+          ) : asking ? (
             <div className="flex flex-wrap items-center gap-2">
               <span>{w.cancelYourBooking}</span>
               <Button
@@ -106,11 +139,17 @@ export function Reserve({
               </Button>
             </div>
           ) : (
-            <Button type="button" variant="outline" onClick={() => setAsking(true)}>
-              {cancelLabel}
-            </Button>
+            <>
+              <Button type="button" variant="outline" onClick={() => setAsking(true)}>
+                <span {...mark("cancel")}>{cancelLabel}</span>
+              </Button>
+              {places.cancelUntilAt &&
+                note(w.cancelUntil(deadline(places.cancelUntilAt, timeZone)))}
+            </>
           )}
         </div>
+      ) : bookingClosed && places.closesAt ? (
+        note(w.bookingClosedAt(deadline(places.closesAt, timeZone)))
       ) : !places.signedIn ? (
         <AppLink
           href={`/sign-in?redirect=${encodeURIComponent(here)}`}
@@ -119,9 +158,22 @@ export function Reserve({
           {w.signInToBook}
         </AppLink>
       ) : places.canBook && !full ? (
-        <Button type="button" disabled={busy} onClick={() => run(() => book({ data: id }))}>
-          {busy ? w.booking : bookLabel}
-        </Button>
+        <>
+          <Button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                // A place paid for goes on to the provider's page (payments.md §4.1).
+                const made = (await book({ data: id })) as { pay?: string } | undefined;
+                if (made?.pay) window.location.assign(made.pay);
+              })
+            }
+          >
+            {busy ? w.booking : <span {...mark("book")}>{bookLabel}</span>}
+          </Button>
+          {places.closesAt && note(w.bookUntil(deadline(places.closesAt, timeZone)))}
+        </>
       ) : null}
       {failure && (
         <p role="alert" className="flex items-center gap-2 text-sm text-destructive">

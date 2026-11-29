@@ -9,9 +9,10 @@ import { classTypeAccess, classTypeData } from "./class-type.server";
 import { sessionAccess } from "./session.server";
 import { writeAllowed } from "#/kit/limit";
 import { currentViewer } from "#/lib/viewer.server";
+import { asPerson } from "#/kit/person-time.server";
 import { classTypeSchema } from "./class-type.schema";
 
-export type { ClassTypeValues } from "./class-type.schema";
+export type { ClassTypeSettable, ClassTypeValues } from "./class-type.schema";
 
 /** The viewer about to write, counted against how often one may (see src/kit/limit.ts). */
 async function writer() {
@@ -95,7 +96,7 @@ export const getClassType = createServerFn()
 
 /** Choices for fields that refer to a class type. */
 export const classTypeOptions = createServerFn().handler(async () =>
-  classTypeData.options(await currentViewer()),
+  asPerson(async () => classTypeData.options(await currentViewer())),
 );
 
 export const createClassType = createServerFn({ method: "POST" })

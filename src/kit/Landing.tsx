@@ -5,8 +5,6 @@ import { Link, type LinkProps } from "@tanstack/react-router";
 import {
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   type LucideIcon,
   Mail,
@@ -15,26 +13,43 @@ import {
   Phone,
   X,
 } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Badge } from "#/components/ui/badge";
 import { buttonVariants } from "#/components/ui/button";
 import { Card } from "#/components/ui/card";
 import { cn } from "#/lib/utils";
-import { AiMarked } from "./AiMark";
+import { AiMarked, type PictureKind } from "./AiMark";
+import { AppearancePicker } from "./AppearancePicker";
 import { AppLink } from "./AppLink";
+import { allows, type Rule, type Viewer } from "./access";
 import { ConsentSettings } from "./Consent";
-import { PicturePlaceholder } from "./ModelTable";
-import { textMarker } from "./model";
+import { contactHref } from "./contact-href";
+import { dayText, numberText } from "./format";
+import { ModelTable, PicturePlaceholder } from "./ModelTable";
+import {
+  type AppUi,
+  menuItemMarker,
+  navigationMarker,
+  type RecordUi,
+  type Row,
+  textMarker,
+} from "./model";
+import { PictureDialog } from "./PictureDialog";
 import { tx, w } from "./words";
 
 export interface LandingLink {
   to: LinkProps["to"];
   label: string;
+  page?: string;
+  /** Who may open it, for a menu entry not every visitor sees (a members' page in the site frame). */
+  access?: Rule;
 }
 
 /** A hero's shortcut: a page, shown as a round icon with its title under it. */
 export interface LandingShortcut extends LandingLink {
   icon: LucideIcon;
+  /** A tiles hero's picture for it (the content file's, else its landing page's hero picture). */
+  image?: LandingImage;
 }
 
 /** A footer of its own: a line of text and links (a page's address, or a full one). */
@@ -42,6 +57,7 @@ export interface LandingFooter {
   text?: string;
   links: { label?: string; link?: string }[];
   texts?: string;
+  contactBand?: boolean;
 }
 
 /** The page frame: the app's name, a link into the app, the sections and the footer. */
@@ -59,25 +75,59 @@ function LandingLayoutView({
   appName,
   logo,
   link,
+  header,
+  page,
+  width,
   footer,
   site,
+  viewer,
+  onSignOut,
   children,
 }: {
   appName: string;
   /** The app's mark, drawn before its name in the header (with an empty alt: the name says it). */
   logo?: string;
   link?: LandingLink;
+  /**
+   * The header's look: it stays at the top as the page scrolls unless
+   * scrolling; over the hero, on the hero's own wash (dark or brand) until the hero has passed.
+   */
+  header?: { position?: "sticky" | "scrolling"; over?: "dark" | "brand" };
+  page?: string;
+  /** How wide the content runs: contained (72rem) unless wide (80rem) or full. */
+  width?: "wide" | "full";
   footer?: LandingFooter;
   site?: LandingSite;
+  /** Who is signed in: the menu shows the pages they may open. */
+  viewer?: Viewer | null;
+  /** Signing out, for one signed in who sees the site frame (a member). */
+  onSignOut?: () => void;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const menu = site?.menu ?? [];
+  // Over the hero: the bar stands on the hero's wash until the hero has scrolled under it.
+  const over = header?.over;
+  const [onHero, setOnHero] = useState(Boolean(over));
+  useEffect(() => {
+    if (!over) return;
+    const hero = document.querySelector("[data-hero]");
+    if (!hero) return setOnHero(false);
+    const seen = new IntersectionObserver(([entry]) => setOnHero(Boolean(entry?.isIntersecting)), {
+      rootMargin: "-72px 0px 0px 0px",
+    });
+    seen.observe(hero);
+    return () => seen.disconnect();
+  }, [over]);
+  // An open phone menu stands on the bar's own surface, not on the picture.
+  const clear = onHero && !open;
+  const menu = (site?.menu ?? []).filter((m) => !m.access || allows(m.access, viewer ?? null));
   const contact = site?.contact;
+  const contactBand = footer?.contactBand && contact !== undefined;
   // Columns when there is something to put in them; otherwise the one line it always had.
   const columns = menu.length > 0 || contact !== undefined;
   const named = logo ? (
     <>
+      {/* Not marked: the logo, not a picture that could pass for a photograph. */}
       <img
         src={logo}
         alt=""
@@ -86,14 +136,16 @@ function LandingLayoutView({
         height={28}
         className="size-7 shrink-0 rounded-[4px] object-contain"
       />
-      <span className="min-w-0 truncate">{appName}</span>
+      <span data-part="wordmark" className="min-w-0 truncate">
+        {appName}
+      </span>
     </>
   ) : (
-    appName
+    <span data-part="wordmark">{appName}</span>
   );
   // With a mark, a row of the two; either way a long name ends in an ellipsis instead of
   // pushing the header wider.
-  const nameClass = `${logo ? "flex items-center gap-2" : "block truncate"} min-w-0 text-xl font-bold`;
+  const nameClass = `${logo ? "flex min-h-11 items-center gap-2" : "block truncate leading-11"} min-w-0 text-xl font-bold`;
   const name = site?.home ? (
     <Link to={site.home} className={nameClass}>
       {named}
@@ -107,7 +159,7 @@ function LandingLayoutView({
         <li key={l.link ?? i}>
           <AppLink
             href={l.link}
-            className="underline-offset-4 hover:text-foreground hover:underline"
+            className="inline-flex min-h-11 min-w-11 items-center lg:min-h-0 lg:min-w-0 underline-offset-4 hover:text-foreground hover:underline"
             {...mark(footer.texts, `items.${i}.label`)}
           >
             {l.label}
@@ -117,9 +169,55 @@ function LandingLayoutView({
     </ul>
   );
   return (
-    <div data-kit="landing" className="flex min-h-screen flex-col">
-      <header data-part="header" className="border-b bg-card">
-        <div className="mx-auto flex h-18 max-w-6xl items-center justify-between gap-4 px-5">
+    // A sticky header stays over the page as it scrolls; a part reached by its anchor stops below it.
+    <div
+      data-kit="landing"
+      data-width={width}
+      data-header={over ? "over" : undefined}
+      style={
+        width
+          ? ({ "--landing-width": width === "full" ? "100%" : "80rem" } as React.CSSProperties)
+          : undefined
+      }
+      className={cn(
+        "relative flex min-h-screen flex-col",
+        header?.position !== "scrolling" && "[&_[id]]:scroll-mt-20",
+      )}
+    >
+      <header
+        {...(page ? navigationMarker(page) : {})}
+        data-part="header"
+        data-position={header?.position}
+        data-over={over && clear ? over : undefined}
+        className={cn(
+          "border-b",
+          over
+            ? cn(
+                "inset-x-0 top-0 z-30 transition-[background-color,color,border-color] duration-(--motion-slow) ease-(--motion-ease)",
+                header?.position === "scrolling" ? "absolute" : "fixed",
+                clear
+                  ? over === "dark"
+                    ? "border-transparent bg-transparent text-white"
+                    : "border-transparent bg-transparent text-primary-foreground dark:text-foreground"
+                  : "bg-card",
+              )
+            : cn("bg-card", header?.position !== "scrolling" && "sticky top-0 z-30"),
+        )}
+      >
+        {over && (
+          // The hero's wash under the bar, faded out as the bar takes its own surface.
+          <div
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute inset-0 -z-10 bg-linear-to-b transition-opacity duration-(--motion-slow) ease-(--motion-ease)",
+              over === "dark"
+                ? "from-black/60 to-transparent"
+                : "from-primary to-primary/0 dark:from-(--cover-wash,var(--background)) dark:to-transparent",
+              clear ? "opacity-100" : "opacity-0",
+            )}
+          />
+        )}
+        <div className="mx-auto flex h-18 max-w-(--landing-width) items-center justify-between gap-4 px-5">
           {name}
           {menu.length > 0 && (
             <nav aria-label={w.site} className="hidden md:block">
@@ -128,8 +226,9 @@ function LandingLayoutView({
                   <li key={String(m.to)}>
                     <Link
                       to={m.to}
+                      {...(m.page ? menuItemMarker(m.page) : {})}
                       className="underline-offset-4 hover:underline"
-                      activeProps={{ "aria-current": "page", className: "text-primary" }}
+                      activeProps={{ "aria-current": "page", className: "text-primary-text" }}
                     >
                       {m.label}
                     </Link>
@@ -138,11 +237,37 @@ function LandingLayoutView({
               </ul>
             </nav>
           )}
-          <div className="flex items-center gap-2">
+          <div
+            className={cn("flex min-w-0 items-center gap-2", menu.length > 0 && "max-md:shrink-0")}
+          >
             {link && (
-              <Link to={link.to} className={buttonVariants({ variant: "outline" })}>
-                {link.label}
+              <Link
+                to={link.to}
+                className={cn(
+                  buttonVariants({ variant: "outline" }),
+                  // On a phone with a menu the link is in the menu; without one, a long app name in
+                  // "Open …" gives way rather than push the bar wider than the screen.
+                  "min-w-0 shrink",
+                  menu.length > 0 && "hidden md:inline-flex",
+                  // On the hero's wash the button keeps only its outline, in the wash's text color.
+                  clear &&
+                    (over === "dark"
+                      ? "border-white/70 bg-transparent! text-white! hover:bg-white/10!"
+                      : "border-primary-foreground/70 bg-transparent! text-primary-foreground! hover:bg-primary-foreground/10! dark:border-foreground/70 dark:text-foreground! dark:hover:bg-foreground/10!"),
+                )}
+              >
+                <span className="truncate">{link.label}</span>
               </Link>
+            )}
+            {onSignOut && (
+              <button
+                type="button"
+                data-part="sign-out"
+                onClick={onSignOut}
+                className={buttonVariants({ variant: "ghost" })}
+              >
+                {w.signOut}
+              </button>
             )}
             {menu.length > 0 && (
               <button
@@ -164,42 +289,87 @@ function LandingLayoutView({
         </div>
         {open && menu.length > 0 && (
           <nav id="site-menu" aria-label={w.site} className="border-t md:hidden">
-            <ul className="mx-auto max-w-6xl px-5 py-2">
+            <ul className="mx-auto max-w-(--landing-width) px-5 py-2 [overflow-wrap:anywhere]">
               {menu.map((m) => (
                 <li key={String(m.to)}>
-                  <Link to={m.to} onClick={() => setOpen(false)} className="block py-3 font-medium">
+                  <Link
+                    to={m.to}
+                    {...(m.page ? menuItemMarker(m.page) : {})}
+                    onClick={() => setOpen(false)}
+                    className="block py-3 font-medium"
+                  >
                     {m.label}
                   </Link>
                 </li>
               ))}
+              {link && (
+                <li>
+                  <Link
+                    to={link.to}
+                    onClick={() => setOpen(false)}
+                    className="block py-3 font-medium"
+                  >
+                    {link.label}
+                  </Link>
+                </li>
+              )}
             </ul>
           </nav>
         )}
       </header>
       <main className="flex-1">{children}</main>
-      <footer data-part="footer" className="border-t">
+      <footer
+        data-part="footer"
+        className={cn(
+          "border-t",
+          contactBand && "bg-muted text-foreground [&_.text-muted-foreground]:text-foreground",
+        )}
+      >
         {columns ? (
-          <div className="mx-auto max-w-6xl px-5 py-12 text-sm">
-            <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mx-auto max-w-(--landing-width) px-5 py-12 text-sm">
+            <div
+              className={cn(
+                "grid gap-10 sm:grid-cols-2 lg:grid-cols-3",
+                contactBand &&
+                  contact?.hours &&
+                  menu.length > 0 &&
+                  (footer?.text || footerLinks) &&
+                  "lg:grid-cols-4",
+              )}
+            >
               <div className="space-y-2">
                 <p className="text-base font-semibold">{appName}</p>
                 {contact?.address && <p className="text-muted-foreground">{contact.address}</p>}
                 {contact?.phone && (
                   <p>
-                    <a href={`tel:${contact.phone.replace(/\s/g, "")}`} className="hover:underline">
+                    <a
+                      href={contactHref(`tel:${contact.phone.replace(/\s/g, "")}`, contact.phone)}
+                      className="inline-flex min-h-11 min-w-11 items-center lg:min-h-0 lg:min-w-0 hover:underline"
+                    >
                       {contact.phone}
                     </a>
                   </p>
                 )}
                 {contact?.email && (
                   <p>
-                    <a href={`mailto:${contact.email}`} className="hover:underline">
+                    <a
+                      href={contactHref(`mailto:${contact.email}`, contact.email)}
+                      className="inline-flex min-h-11 min-w-11 items-center lg:min-h-0 lg:min-w-0 hover:underline"
+                    >
                       {contact.email}
                     </a>
                   </p>
                 )}
-                {contact?.hours && <p className="text-muted-foreground">{contact.hours}</p>}
+                {!contactBand && contact?.hours && (
+                  <p className="text-muted-foreground">{contact.hours}</p>
+                )}
               </div>
+              {contactBand && contact?.hours && (
+                <div className="space-y-2">
+                  <h2 className="text-base font-semibold">{w.openingHours}</h2>
+                  <p className="whitespace-pre-line">{contact.hours}</p>
+                </div>
+              )}
               {menu.length > 0 && (
                 <nav aria-label={w.pages} className="space-y-2">
                   <p className="text-base font-semibold">{w.pages}</p>
@@ -208,7 +378,7 @@ function LandingLayoutView({
                       <li key={String(m.to)}>
                         <Link
                           to={m.to}
-                          className="text-muted-foreground hover:text-foreground hover:underline"
+                          className="inline-flex min-h-11 min-w-11 items-center lg:min-h-0 lg:min-w-0 text-muted-foreground hover:text-foreground hover:underline"
                         >
                           {m.label}
                         </Link>
@@ -229,15 +399,17 @@ function LandingLayoutView({
                 © {new Date().getFullYear()} {appName}
               </p>
               <LegalLinks links={site?.legal} />
-              <ConsentSettings className="hover:underline" />
+              <ConsentSettings className="inline-flex min-h-11 min-w-11 items-center lg:min-h-0 lg:min-w-0 hover:underline" />
+              <AppearancePicker />
             </div>
           </div>
         ) : (
-          <div className="mx-auto flex max-w-6xl flex-col gap-4 px-5 py-8 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+          <div className="mx-auto flex max-w-(--landing-width) flex-col gap-4 px-5 py-8 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
             <p {...mark(footer?.texts, "text")}>{footer?.text ?? appName}</p>
             {footerLinks && <nav aria-label={w.footer}>{footerLinks}</nav>}
             <LegalLinks links={site?.legal} />
-            <ConsentSettings className="text-left hover:underline" />
+            <ConsentSettings className="inline-flex min-h-11 min-w-11 items-center lg:min-h-0 lg:min-w-0 text-left hover:underline" />
+            <AppearancePicker />
           </div>
         )}
       </footer>
@@ -251,7 +423,11 @@ function LegalLinks({ links }: { links?: LandingLink[] }) {
   return (
     <>
       {links.map((l) => (
-        <Link key={String(l.to)} to={l.to} className="hover:underline">
+        <Link
+          key={String(l.to)}
+          to={l.to}
+          className="inline-flex min-h-11 min-w-11 items-center lg:min-h-0 lg:min-w-0 hover:underline"
+        >
           {l.label}
         </Link>
       ))}
@@ -269,36 +445,129 @@ const sectionHooks = (texts: string | undefined) => ({
 const mark = (texts: string | undefined, key: string) =>
   texts ? textMarker(`${texts}.${key}`) : {};
 
+/**
+ * A section's band: none, an open section on the page; muted, inverse or
+ * primary, the section across the width on that surface of the theme, its content in the page's
+ * measure. styles.css gives the text, cards, buttons and links inside the band's colors.
+ */
+export type Band = "none" | "muted" | "inverse" | "primary";
+type Banded = {
+  /** The section across the width on a surface of the theme (none: an open section). */
+  band?: Band;
+};
+
+/** The minimum veil keeps white type legible even over white pixels. */
+function SectionBackdrop({ image }: { image: LandingImage }) {
+  return (
+    <>
+      {/* Not marked: a picture under a scrim, like the photo hero (AiMark.tsx). */}
+      <img
+        src={image.src}
+        srcSet={image.srcSet}
+        sizes={image.srcSet && "100vw"}
+        alt={image.alt}
+        loading="lazy"
+        className="absolute inset-0 -z-20 size-full object-cover"
+      />
+      <div
+        aria-hidden
+        className="absolute inset-0 -z-10 bg-linear-to-t from-black/90 via-black/75 to-black/70 sm:bg-linear-to-r sm:rtl:bg-linear-to-l"
+      />
+    </>
+  );
+}
+
+function pictureFrame(image?: LandingImage) {
+  return image
+    ? {
+        "data-band": undefined,
+        "data-section-photo": "",
+        style: { backgroundColor: "black" },
+        className:
+          "relative isolate mx-auto my-(--section-gap) max-w-(--landing-width) overflow-hidden rounded-lg px-5 py-10 text-white sm:py-12 [&_p]:text-current",
+      }
+    : {};
+}
+/** A section's frame: its box (open, or boxed by the theme), or a band across the width. */
+const frame = (band: Band, padding: string) => ({
+  "data-band": band === "none" ? undefined : band,
+  className: cn(
+    "mx-auto my-(--section-gap) max-w-(--landing-width) rounded-lg border-(length:--section-border) px-5",
+    band === "none" && "bg-(--section-background)",
+    padding,
+  ),
+});
+
+/**
+ * A section's heading block (its eyebrow, title and lead) at the start or centered, as the
+ * theme's headings.align says (--heading-align); a narrower block under it (the lead, a FAQ)
+ * moves to the middle with it (--heading-inline).
+ */
+const ALIGN = "[text-align:var(--heading-align,start)]";
+const INLINE = "[margin-inline:var(--heading-inline,0)]";
+
+/** The short line over a section's title, in the primary color. */
+function Eyebrow({ texts, children }: { texts?: string; children: string }) {
+  return (
+    <p
+      data-part="eyebrow"
+      className={cn("mb-2 text-sm font-semibold label-text text-primary-text", ALIGN)}
+      {...mark(texts, "eyebrow")}
+    >
+      {children}
+    </p>
+  );
+}
+
 function SectionView({
   texts,
+  background,
+  band = "none",
+  eyebrow,
   id,
   title,
   text,
+  layout,
   children,
-}: {
+}: Banded & {
   id: string;
+  /** The section's layout, named for stylesheets and checks to read (data-layout). */
+  layout?: string;
   title?: string;
   text?: string;
   children: React.ReactNode;
   texts?: string;
+  background?: LandingImage;
+  /** A short line over the title, e.g. what the section is ("Popular dishes"). */
+  eyebrow?: string;
 }) {
   return (
     <section
       {...sectionHooks(texts)}
       aria-labelledby={title ? `${id}-title` : undefined}
-      className="mx-auto my-(--section-gap) max-w-6xl rounded-lg border-(length:--section-border) bg-(--section-background) px-5 py-12"
+      data-layout={layout}
+      {...frame(band, "py-10 sm:py-12")}
+      {...pictureFrame(background)}
     >
+      {background && <SectionBackdrop image={background} />}
+      {eyebrow && <Eyebrow texts={texts}>{eyebrow}</Eyebrow>}
       {title && (
         <h2
           id={`${id}-title`}
-          className="text-[calc(1.5rem*var(--heading-scale))] leading-tight font-(--heading-weight) tracking-(--heading-tracking) [text-transform:var(--heading-case,none)] sm:text-[calc(2rem*var(--heading-scale))]"
+          className={cn(
+            "text-[calc(1.5rem*var(--heading-scale))] leading-tight font-(--heading-weight) tracking-(--heading-tracking) [text-transform:var(--heading-case,none)] sm:text-[calc(2rem*var(--heading-scale))]",
+            ALIGN,
+          )}
           {...mark(texts, "title")}
         >
           {title}
         </h2>
       )}
       {text && (
-        <p className="mt-3 max-w-2xl text-lg text-muted-foreground" {...mark(texts, "text")}>
+        <p
+          className={cn("mt-3 max-w-2xl text-lg text-muted-foreground", ALIGN, INLINE)}
+          {...mark(texts, "text")}
+        >
           {text}
         </p>
       )}
@@ -307,28 +576,100 @@ function SectionView({
   );
 }
 
+/** A text section: a heading and paragraphs (a blank line between them in the content file). */
+function TextSectionView({
+  texts,
+  background,
+  band = "none",
+  eyebrow,
+  id,
+  title,
+  text,
+}: Banded & {
+  id: string;
+  title?: string;
+  text?: string;
+  texts?: string;
+  background?: LandingImage;
+  /** A short line over the title, e.g. what the section is ("Our story"). */
+  eyebrow?: string;
+}) {
+  return (
+    <section
+      {...sectionHooks(texts)}
+      aria-labelledby={title ? `${id}-title` : undefined}
+      {...frame(band, "py-10")}
+      {...pictureFrame(background)}
+    >
+      {background && <SectionBackdrop image={background} />}
+      {eyebrow && <Eyebrow texts={texts}>{eyebrow}</Eyebrow>}
+      {title && (
+        <h2
+          id={`${id}-title`}
+          className={cn(
+            "text-[calc(1.5rem*var(--heading-scale))] leading-tight font-(--heading-weight) tracking-(--heading-tracking) [text-transform:var(--heading-case,none)]",
+            ALIGN,
+          )}
+          {...mark(texts, "title")}
+        >
+          {title}
+        </h2>
+      )}
+      {/* The paragraphs read from the start; their column moves to the middle with the heading. */}
+      {text && (
+        <div className={cn("mt-3 max-w-2xl space-y-3 text-lg", INLINE)} {...mark(texts, "text")}>
+          {text.split(/\n\s*\n/).map((paragraph, position) => (
+            <p key={`${position}:${paragraph}`}>{paragraph}</p>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** A day (YYYY-MM-DD) as a heading: "Monday 12 October", in the language's own words. */
+const longDate = (day: string) => dayText(day, { weekday: "long", month: "long" });
+
 /** A picture from public/, e.g. { src: "/images/hero.webp", alt: "A yoga class" }. */
 export interface LandingImage {
   src: string;
   alt: string;
   /** Made by an AI: marked where it is shown whole (AiMark.tsx). */
   generated?: boolean;
+  /** What it is (picture-kinds.md §2): the badge's default follows it. */
+  kind?: PictureKind;
+  /** Its copies in other widths ("/images/hero.webp 1536w, /images/hero-2400.webp 2400w"), when it has them. */
+  srcSet?: string;
 }
 
 function HeroView({
   texts,
+  eyebrow,
   title,
+  logoMark,
   subtitle,
   link,
+  secondLink,
   image,
   more,
   shortcuts = [],
-  layout = "split",
+  layout: given = "split",
   imageSide = "right",
-}: {
+  overlay,
+  height,
+  facts = [],
+  stage,
+  film,
+  fit,
+  aspect,
+  focal,
+}: MediaLook & {
   title: string;
+  logoMark?: string;
   subtitle?: string;
   link?: LandingLink;
+  /** A second button beside the first, an outline one. */
+  secondLink?: LandingLink;
   image?: LandingImage;
   /** Sections follow: a quiet arrow under the content says the page goes on. */
   more?: boolean;
@@ -336,13 +677,50 @@ function HeroView({
   shortcuts?: LandingShortcut[];
   /**
    * split: text beside the picture; centered: text over it; plain: no picture; cover: the
-   * picture across the width with the theme's primary washing over it under the text.
+   * picture across the width with the theme's primary washing over it under the text; photo:
+   * the picture across the width, a dark scrim from the start side, white text at the start;
+   * tiles: the picture large with the text on its scrim, the shortcuts as picture tiles.
    */
-  layout?: "split" | "centered" | "plain" | "cover";
+  layout?: "split" | "centered" | "plain" | "cover" | "photo" | "inset" | "stage" | "tiles";
+  /**
+   * A cover or photo hero's wash: brand (the primary, the cover's own) or dark (a scrim, the
+   * photo's own); each layout keeps its size and takes the other's wash (look-gap §4).
+   */
+  overlay?: "brand" | "dark";
+  /** auto: the content's height; full: the window's under the header; unsaid, the layout's own. */
+  height?: "auto" | "full";
+  /** A row of figures under the text: each model's count of the records the viewer may read. */
+  facts?: { label: string; value: number }[];
+  /**
+   * A stage hero's list (look-breadth §3): the app's own list page drawn by the kit's table with
+   * its first records, a picture of the list beside the headline, not a list to use.
+   */
+  stage?: {
+    // Any model's list: the stage draws whichever list page the ux file names.
+    // biome-ignore lint/suspicious/noExplicitAny: a record of any model, drawn as a picture
+    ui: RecordUi<any>;
+    app: AppUi;
+    rows: Row[];
+    label: string;
+    columns?: string[];
+    /** The list's own look on a wide screen: cards where its page shows cards. */
+    view?: "table" | "cards";
+  };
   /** The picture's side in a split hero on wide screens. */
   imageSide?: "left" | "right";
+  /**
+   * The picture's film (section-film.md), drawn over it: framed where the picture is shown whole
+   * (split, inset), across the section otherwise. Only an app with a film fills it.
+   */
+  film?: (framed: boolean) => React.ReactNode;
   texts?: string;
+  /** A short line over the title, e.g. who the app is for ("For small studios"). */
+  eyebrow?: string;
 }) {
+  const layout = given;
+  // Over a picture across the width: the brand's wash (the cover's own) or a dark scrim (the
+  // photo's own); each layout keeps its size and takes the wash it is given (look-gap §4).
+  const wash = overlay ?? (layout === "cover" ? "brand" : "dark");
   const after = useId();
   // A link to where the next section starts, so it works by keyboard and without JavaScript.
   const cue = more && (
@@ -364,7 +742,7 @@ function HeroView({
               to={s.to}
               className="group flex flex-col items-center gap-2 rounded-lg text-center text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <span className="flex size-20 items-center justify-center rounded-full border bg-card text-primary shadow-md transition group-hover:-translate-y-0.5 group-hover:shadow-lg">
+              <span className="flex size-20 items-center justify-center rounded-full border bg-card text-primary-text shadow-md transition group-hover:-translate-y-0.5 group-hover:shadow-lg">
                 <s.icon aria-hidden className="size-8" />
               </span>
               <span className="max-w-32">{s.label}</span>
@@ -374,23 +752,97 @@ function HeroView({
       </ul>
     </nav>
   );
+  // Without a picture every look is plain.
+  const shown = image ? layout : "plain";
+  // A picture shown whole carries its film in a frame of its own corners; its mark gives way to
+  // the film's while the film plays (section-film.md §3).
+  const framedFilm = (picture: React.ReactNode, corners: string, side?: string) =>
+    film ? (
+      <span className={cn("relative block overflow-hidden", corners, side)}>
+        {picture}
+        {film(true)}
+      </span>
+    ) : (
+      picture
+    );
+  // The mark is the wrapper's last child (AiMark.tsx).
+  const markGives = film && "not-print:[&:has(video[data-playing])>:last-child]:hidden";
+  const across = film?.(false);
+  // The second button: an outline one, in the hero's own text color on a picture or a wash.
+  const second = secondLink && (
+    <Link
+      to={secondLink.to}
+      data-part="second-button"
+      className={cn(
+        buttonVariants({ variant: "outline" }),
+        "h-12 px-6 text-base",
+        (shown === "centered" ||
+          shown === "tiles" ||
+          ((shown === "photo" || shown === "cover") && wash === "dark")) &&
+          "border-white/70 bg-transparent text-white hover:bg-white/10",
+        // Over the cover's rule for its links (the first button's fill), so marked as important.
+        (shown === "cover" || shown === "photo") &&
+          wash === "brand" &&
+          "border-primary-foreground/70 bg-transparent! text-primary-foreground! hover:bg-primary-foreground/10! dark:border-foreground/70 dark:text-foreground! dark:hover:bg-foreground/10!",
+      )}
+    >
+      <span {...mark(texts, "secondButton")}>{secondLink.label}</span>
+    </Link>
+  );
   const text = (
     <div>
+      {/* In the hero's own text color, so it reads on a picture and on the cover's wash too. */}
+      {eyebrow && (
+        <p
+          data-part="eyebrow"
+          className="mb-4 text-sm font-semibold label-text opacity-90"
+          {...mark(texts, "eyebrow")}
+        >
+          {eyebrow}
+        </p>
+      )}
       <h1
         className="max-w-3xl text-[calc(2.25rem*var(--heading-scale))] leading-tight font-(--heading-weight) tracking-(--heading-tracking) [text-transform:var(--heading-case,none)] sm:text-[calc(3rem*var(--heading-scale))] lg:text-[calc(3.75rem*var(--heading-scale))]"
-        {...mark(texts, "title")}
+        {...(logoMark ? {} : mark(texts, "title"))}
       >
-        {title}
+        {logoMark ? (
+          <>
+            {/* Not marked: the app logo, like the mark in the header. */}
+            <img src={logoMark} alt="" className="h-auto max-h-40 max-w-full object-contain" />
+            <span className="sr-only">{title}</span>
+          </>
+        ) : (
+          title
+        )}
       </h1>
       {subtitle && (
         <p className="mt-6 max-w-2xl text-lg text-muted-foreground" {...mark(texts, "subtitle")}>
           {subtitle}
         </p>
       )}
-      {link && (
-        <Link to={link.to} className={cn(buttonVariants(), "mt-10 h-12 px-6 text-base")}>
-          <span {...mark(texts, "button")}>{link.label}</span>
-        </Link>
+      {(link || second) && (
+        <div className={cn("mt-10 flex flex-wrap gap-3", shown === "centered" && "justify-center")}>
+          {link && (
+            <Link to={link.to} className={cn(buttonVariants(), "h-12 px-6 text-base")}>
+              <span {...mark(texts, "button")}>{link.label}</span>
+            </Link>
+          )}
+          {second}
+        </div>
+      )}
+      {facts.length > 0 && (
+        <dl data-part="facts" className="mt-10 flex flex-wrap gap-x-10 gap-y-4">
+          {facts.map((fact) => (
+            <div key={fact.label} className="flex flex-col-reverse">
+              <dt className="text-sm label-text opacity-80">{fact.label}</dt>
+              <dd className="text-3xl font-(--heading-weight) tabular-nums">
+                {fact.value >= 0 && fact.value < 10
+                  ? `0${numberText(fact.value)}`
+                  : numberText(fact.value)}
+              </dd>
+            </div>
+          ))}
+        </dl>
       )}
     </div>
   );
@@ -400,36 +852,69 @@ function HeroView({
       <section
         {...sectionHooks(texts)}
         data-hero=""
-        className={cn("mx-auto max-w-6xl px-5 py-20 sm:py-28", more && "pb-6 sm:pb-6")}
+        data-height={height}
+        data-layout="plain"
+        className={cn(
+          "mx-auto max-w-(--landing-width) px-5 py-20 sm:py-28",
+          more && "pb-6 sm:pb-6",
+        )}
       >
         {text}
         {shortcutList && <div className="mt-16 [&_nav]:mt-0 [&_nav]:px-0">{shortcutList}</div>}
-        {cue && <div className="mt-12">{cue}</div>}
+        {cue && <div className="mt-8 sm:mt-12">{cue}</div>}
         {end}
       </section>
     );
   // Across the width: the primary washes over the picture where the text is, so the text keeps
   // the theme's own contrast (primary against its foreground), checked like the rest; on a phone,
-  // where the text spans the picture, the wash is nearly solid.
+  // where the text spans the picture, the wash is nearly solid. Dark mode's primary is a light
+  // one, so there the wash is the dark background tinted with it and the text is the page's own.
   if (layout === "cover")
     return (
       <>
-        <section {...sectionHooks(texts)} data-hero="" className="relative isolate overflow-hidden">
+        <section
+          {...sectionHooks(texts)}
+          data-hero=""
+          data-height={height}
+          data-layout="cover"
+          data-shortcuts={film && shortcutList ? "" : undefined}
+          className="relative isolate overflow-hidden"
+        >
+          {/* Not marked: the hero under its wash or veil (AiMark.tsx). */}
           <img
             src={image.src}
             alt={image.alt}
+            srcSet={image.srcSet}
+            sizes={image.srcSet && "100vw"}
             width={1600}
             height={900}
             fetchPriority="high"
-            className="absolute inset-0 -z-10 size-full object-cover"
+            className={cn(
+              "absolute inset-0 -z-10 size-full object-cover",
+              focal && MEDIA_FOCAL[focal],
+            )}
           />
-          <div
-            aria-hidden
-            className="absolute inset-0 -z-10 bg-primary/90 sm:bg-transparent sm:bg-linear-to-r sm:from-primary sm:via-primary/85 sm:to-primary/10"
-          />
+          {across}
+          {wash === "dark" ? (
+            <div
+              aria-hidden
+              className="absolute inset-0 -z-10 bg-linear-to-t from-black/90 via-black/65 to-black/20 sm:bg-linear-to-r sm:from-black/85 sm:via-black/60 sm:to-black/5 sm:rtl:bg-linear-to-l"
+            />
+          ) : (
+            <div
+              aria-hidden
+              className={cn(
+                "absolute inset-0 -z-10 bg-primary/90 sm:bg-transparent sm:bg-linear-to-r sm:from-primary sm:via-primary/85 sm:to-primary/10",
+                "[--cover-wash:color-mix(in_oklch,var(--primary)_35%,var(--background))] dark:bg-(--cover-wash)/90 dark:sm:bg-transparent dark:sm:from-(--cover-wash) dark:sm:via-(--cover-wash)/85 dark:sm:to-(--cover-wash)/10",
+              )}
+            />
+          )}
           <div
             className={cn(
-              "mx-auto max-w-6xl px-5 py-24 text-primary-foreground sm:py-32 [&_a]:bg-background [&_a]:text-foreground [&_a:hover]:bg-background/90 [&_p]:text-primary-foreground/90",
+              "mx-auto max-w-(--landing-width) px-5 py-24 sm:py-32",
+              wash === "dark"
+                ? "text-white [&_p]:text-white/90"
+                : "text-primary-foreground [&_a]:bg-background [&_a]:text-foreground [&_a:hover]:bg-background/90 [&_p]:text-primary-foreground/90 dark:text-foreground dark:[&_a]:bg-primary dark:[&_a]:text-primary-foreground dark:[&_a:hover]:bg-primary-hover dark:[&_p]:text-foreground/90",
               shortcutList && "pb-28 sm:pb-36",
             )}
           >
@@ -453,29 +938,282 @@ function HeroView({
     ) : (
       hero
     );
-  // Over the picture: a dark veil keeps the text readable on any picture.
-  if (layout === "centered")
+  // The large picture with the text on its dark scrim, and the shortcuts as picture tiles: two
+  // stacked beside it, a third across under both; a tile without a picture is its page's title on
+  // the primary, so the hero works before there are pictures.
+  if (layout === "tiles") {
+    const tiles = shortcuts.slice(0, 3);
+    // Its shortcuts are its tiles: not again as round icons under it, as framed() would add.
+    return (
+      <section
+        {...sectionHooks(texts)}
+        data-hero=""
+        data-height={height}
+        data-layout="tiles"
+        className="mx-auto max-w-(--landing-width) px-5 py-6 sm:py-10"
+      >
+        <div className="grid gap-4 lg:grid-cols-3 lg:grid-rows-2">
+          <div className="relative isolate flex min-h-[28rem] items-end overflow-hidden rounded-[var(--radius-xl)] lg:col-span-2 lg:row-span-2 lg:min-h-[36rem]">
+            {/* Not marked: the hero under its wash or veil (AiMark.tsx). */}
+            <img
+              src={image.src}
+              alt={image.alt}
+              srcSet={image.srcSet}
+              sizes={image.srcSet && "(min-width: 1024px) 66vw, 100vw"}
+              width={1200}
+              height={900}
+              fetchPriority="high"
+              className={cn(
+                "absolute inset-0 -z-10 size-full object-cover",
+                focal && MEDIA_FOCAL[focal],
+              )}
+            />
+            {across}
+            <div
+              aria-hidden
+              className="absolute inset-0 -z-10 bg-linear-to-t from-black/90 via-black/60 to-black/10"
+            />
+            <div className="p-6 text-white sm:p-10 [&_h1]:max-w-2xl [&_p]:text-white/90">
+              {text}
+            </div>
+          </div>
+          <nav aria-label={w.shortcuts} className="contents">
+            <ul className="contents">
+              {tiles.map((s, i) => (
+                <li
+                  key={String(s.to)}
+                  data-part="tile"
+                  className={cn("min-h-40", tiles.length === 3 && i === 2 && "lg:col-span-3")}
+                >
+                  <Link
+                    to={s.to}
+                    data-link-card={s.image ? "" : undefined}
+                    className="relative isolate flex h-full min-h-40 items-end overflow-hidden rounded-[var(--radius-xl)] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {s.image ? (
+                      // A tile is a card: an AI's picture carries the small mark, over its scrim.
+                      <AiMarked
+                        generated={s.image.generated}
+                        kind={s.image.kind}
+                        className="absolute inset-0 -z-10"
+                      >
+                        <img
+                          src={s.image.src}
+                          alt=""
+                          srcSet={s.image.srcSet}
+                          sizes={s.image.srcSet && "(min-width: 1024px) 33vw, 100vw"}
+                          width={800}
+                          height={600}
+                          loading="lazy"
+                          data-link-card-image=""
+                          className="size-full object-cover"
+                        />
+                        <span
+                          aria-hidden
+                          className="absolute inset-0 bg-linear-to-t from-black/85 via-black/35 to-transparent"
+                        />
+                      </AiMarked>
+                    ) : (
+                      <span aria-hidden className="absolute inset-0 -z-10 bg-primary" />
+                    )}
+                    <span
+                      className={cn(
+                        "p-5 text-lg font-semibold",
+                        s.image ? "text-white" : "text-primary-foreground",
+                      )}
+                    >
+                      {s.label}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        </div>
+        {cue && <div className="mt-8">{cue}</div>}
+        {end}
+      </section>
+    );
+  }
+  // Across the width at a large size: a dark scrim from the start side (from the foot on a
+  // phone, where the text sits low) keeps the text white and readable on any picture, in light
+  // and dark mode alike; the text and buttons stand at the start.
+  if (layout === "photo")
     return framed(
-      <section {...sectionHooks(texts)} data-hero="" className="relative isolate overflow-hidden">
+      <section
+        {...sectionHooks(texts)}
+        data-hero=""
+        data-height={height}
+        data-layout="photo"
+        data-shortcuts={film && shortcutList ? "" : undefined}
+        className="relative isolate flex min-h-[26rem] items-end overflow-hidden sm:min-h-[38rem] lg:min-h-[80vh] lg:items-center"
+      >
+        {/* Not marked: the hero under its wash or veil (AiMark.tsx). */}
         <img
           src={image.src}
           alt={image.alt}
+          srcSet={image.srcSet}
+          sizes={image.srcSet && "100vw"}
+          width={1600}
+          height={900}
+          fetchPriority="high"
+          className={cn(
+            "absolute inset-0 -z-10 size-full object-cover",
+            focal && MEDIA_FOCAL[focal],
+          )}
+        />
+        {across}
+        <div
+          aria-hidden
+          className={
+            wash === "brand"
+              ? "absolute inset-0 -z-10 bg-primary/90 [--cover-wash:color-mix(in_oklch,var(--primary)_35%,var(--background))] sm:bg-transparent sm:bg-linear-to-r sm:from-primary sm:via-primary/85 sm:to-primary/10 dark:bg-(--cover-wash)/90 dark:sm:bg-transparent dark:sm:from-(--cover-wash) dark:sm:via-(--cover-wash)/85 dark:sm:to-(--cover-wash)/10"
+              : "absolute inset-0 -z-10 bg-linear-to-t from-black/90 via-black/65 to-black/20 sm:bg-linear-to-r sm:from-black/85 sm:via-black/60 sm:to-black/5 sm:rtl:bg-linear-to-l"
+          }
+        />
+        <div
+          className={cn(
+            "mx-auto w-full max-w-(--landing-width) px-5 py-10 sm:py-24 [&_h1]:max-w-2xl",
+            wash === "brand"
+              ? "text-primary-foreground [&_a]:bg-background [&_a]:text-foreground [&_a:hover]:bg-background/90 [&_p]:text-primary-foreground/90 dark:text-foreground dark:[&_a]:bg-primary dark:[&_a]:text-primary-foreground dark:[&_a:hover]:bg-primary-hover dark:[&_p]:text-foreground/90"
+              : "text-white [&_p]:text-white/90",
+            shortcutList && "pb-28 sm:pb-36",
+          )}
+        >
+          {text}
+          {!shortcutList && cue && <div className="mt-8 text-white/80 sm:mt-12">{cue}</div>}
+          {!shortcutList && end}
+        </div>
+      </section>,
+    );
+  // Over the picture: a dark veil keeps the text readable on any picture.
+  if (layout === "centered")
+    return framed(
+      <section
+        {...sectionHooks(texts)}
+        data-hero=""
+        data-height={height}
+        data-layout="centered"
+        data-shortcuts={film && shortcutList ? "" : undefined}
+        className="relative isolate overflow-hidden"
+      >
+        {/* Not marked: the hero under its wash or veil (AiMark.tsx). */}
+        <img
+          src={image.src}
+          alt={image.alt}
+          srcSet={image.srcSet}
+          sizes={image.srcSet && "100vw"}
           width={1200}
           height={800}
           fetchPriority="high"
-          className="absolute inset-0 -z-10 size-full object-cover"
+          className={cn(
+            "absolute inset-0 -z-10 size-full object-cover",
+            focal && MEDIA_FOCAL[focal],
+          )}
         />
+        {across}
         <div aria-hidden className="absolute inset-0 -z-10 bg-black/60" />
         <div
           className={cn(
-            "mx-auto flex max-w-4xl flex-col items-center px-5 py-24 text-center text-white sm:py-36 [&_h1]:mx-auto [&_p]:mx-auto [&_p]:text-white/90",
+            "mx-auto flex max-w-4xl flex-col items-center px-5 py-16 text-center text-white sm:py-36 [&_h1]:mx-auto [&_p]:mx-auto [&_p]:text-white/90",
             shortcutList && "pb-28 sm:pb-40",
           )}
         >
           {text}
-          {!shortcutList && cue && <div className="mt-12 text-white/80">{cue}</div>}
+          {!shortcutList && cue && <div className="mt-8 text-white/80 sm:mt-12">{cue}</div>}
           {!shortcutList && end}
         </div>
+      </section>,
+    );
+  // The app's own list beside the headline (look-breadth §3), on the card's surface (glass where
+  // the theme's cards are), as a picture: nothing in it opens or is chosen.
+  if (layout === "stage" && stage)
+    return framed(
+      <section
+        {...sectionHooks(texts)}
+        data-hero=""
+        data-height={height}
+        data-layout="stage"
+        className={cn(
+          "mx-auto grid max-w-(--landing-width) items-center gap-10 px-5 py-12 sm:py-20 lg:grid-cols-12",
+          shortcutList && "pb-20 sm:pb-28",
+        )}
+      >
+        <div className="lg:col-span-5">{text}</div>
+        <div
+          data-part="stage"
+          role="img"
+          aria-label={w.previewOf(stage.label)}
+          className="pointer-events-none overflow-hidden rounded-[var(--radius-xl)] border-(length:--card-border) border-(--card-border-color) bg-(--card-surface) p-4 shadow-card [backdrop-filter:var(--card-blur)] lg:col-span-7"
+        >
+          <p aria-hidden className="mb-3 text-sm font-semibold">
+            {stage.label}
+          </p>
+          <div aria-hidden inert>
+            <ModelTable
+              ui={stage.ui}
+              app={stage.app}
+              rows={stage.rows}
+              {...(stage.columns ? { columns: stage.columns } : {})}
+              {...(stage.view ? { view: stage.view } : {})}
+            />
+          </div>
+        </div>
+        {!shortcutList && more && (
+          <div className="lg:col-span-12">
+            {cue}
+            {end}
+          </div>
+        )}
+      </section>,
+    );
+  // The picture as a tall card on the page beside the text (look-gap §4): in the card's surface,
+  // with its edge and shadow; on a phone the card comes first, wider than tall.
+  if (layout === "inset")
+    return framed(
+      <section
+        {...sectionHooks(texts)}
+        data-hero=""
+        data-height={height}
+        data-layout="inset"
+        className={cn(
+          "mx-auto grid max-w-(--landing-width) items-center gap-10 px-5 py-12 sm:py-20 lg:grid-cols-12",
+          shortcutList && "pb-20 sm:pb-28",
+        )}
+      >
+        <div
+          className={cn(
+            "rounded-[var(--radius-xl)] border-(length:--card-border) border-(--card-border-color) bg-(--card-surface) p-3 shadow-card lg:col-span-5",
+            imageSide === "right" ? "lg:order-2" : "",
+          )}
+        >
+          <AiMarked generated={image.generated} kind={image.kind} full className={markGives}>
+            {framedFilm(
+              <img
+                src={image.src}
+                alt={image.alt}
+                srcSet={image.srcSet}
+                sizes={image.srcSet && "(min-width: 1024px) 42vw, 100vw"}
+                width={960}
+                height={1200}
+                fetchPriority="high"
+                className={cn(
+                  "w-full rounded-[var(--picture-radius,var(--radius-lg))] object-cover",
+                  aspect ? MEDIA_ASPECT[aspect] : "aspect-[4/3] lg:aspect-[4/5]",
+                  mediaClasses({ fit, focal }),
+                )}
+              />,
+              "rounded-[var(--picture-radius,var(--radius-lg))]",
+            )}
+          </AiMarked>
+        </div>
+        <div className="lg:col-span-7">{text}</div>
+        {!shortcutList && more && (
+          <div className="lg:order-3 lg:col-span-12">
+            {cue}
+            {end}
+          </div>
+        )}
       </section>,
     );
   // Beside the text on wide screens, above it on narrow ones; the first thing loaded.
@@ -483,27 +1221,37 @@ function HeroView({
     <section
       {...sectionHooks(texts)}
       data-hero=""
+      data-height={height}
+      data-layout="split"
       className={cn(
-        "mx-auto grid max-w-6xl items-center gap-10 px-5 py-12 sm:py-20 lg:grid-cols-2",
+        "mx-auto grid max-w-(--landing-width) items-center gap-10 px-5 py-12 sm:py-20 lg:grid-cols-2",
         shortcutList && "pb-20 sm:pb-28",
       )}
     >
       <AiMarked
         generated={image.generated}
+        kind={image.kind}
         full
-        className={cn(imageSide === "right" && "lg:order-2")}
+        className={cn(imageSide === "right" && "lg:order-2", markGives)}
       >
-        <img
-          src={image.src}
-          alt={image.alt}
-          width={1200}
-          height={800}
-          fetchPriority="high"
-          className={cn(
-            "aspect-[3/2] w-full rounded-[var(--picture-radius,var(--radius-xl))] border-(length:--picture-frame) object-cover",
-            imageSide === "right" && "lg:order-2",
-          )}
-        />
+        {framedFilm(
+          <img
+            src={image.src}
+            alt={image.alt}
+            srcSet={image.srcSet}
+            sizes={image.srcSet && "(min-width: 1024px) 50vw, 100vw"}
+            width={1200}
+            height={800}
+            fetchPriority="high"
+            className={cn(
+              "aspect-[3/2] w-full rounded-[var(--picture-radius,var(--radius-xl))] border-(length:--picture-frame) object-cover",
+              mediaClasses({ fit, aspect, focal }),
+              imageSide === "right" && "lg:order-2",
+            )}
+          />,
+          "rounded-[var(--picture-radius,var(--radius-xl))]",
+          imageSide === "right" ? "lg:order-2" : undefined,
+        )}
       </AiMarked>
       {text}
       {/* After the picture too (it moves to the right with order-2), across both columns. */}
@@ -517,31 +1265,89 @@ function HeroView({
   );
 }
 
+/**
+ * Cards side by side on wide screens (features, records as cards), by columns. Written out in
+ * full: Tailwind makes only the classes it finds in the source.
+ */
+const CARD_COLUMNS = {
+  2: "sm:grid-cols-2",
+  3: "sm:grid-cols-2 lg:grid-cols-3",
+  4: "sm:grid-cols-2 lg:grid-cols-4",
+  5: "sm:grid-cols-3 lg:grid-cols-5",
+  6: "sm:grid-cols-3 lg:grid-cols-6",
+};
+
+/** Pictures side by side (records as a grid), two on a phone. */
+const PICTURE_COLUMNS = {
+  2: "",
+  3: "sm:grid-cols-3",
+  4: "sm:grid-cols-3 lg:grid-cols-4",
+  5: "sm:grid-cols-3 lg:grid-cols-5",
+  6: "sm:grid-cols-4 lg:grid-cols-6",
+};
+
+/** A gallery's pictures side by side, two on a phone. */
+/** The gallery's columns from md to lg, for its pictures' sizes. */
+const GALLERY_MIDDLE = { 2: 2, 3: 3, 4: 3, 5: 3, 6: 4 };
+const GALLERY_COLUMNS = {
+  2: "",
+  3: "md:grid-cols-3",
+  4: "md:grid-cols-3 lg:grid-cols-4",
+  5: "md:grid-cols-3 lg:grid-cols-5",
+  6: "md:grid-cols-4 lg:grid-cols-6",
+};
+
 function FeaturesView({
   texts,
+  background,
+  band = "none",
+  eyebrow,
   title,
   text,
   items,
   columns = 3,
-}: {
+}: Banded & {
   title?: string;
   text?: string;
-  items: { title?: string; text?: string }[];
-  /** Items side by side on wide screens: 2, 3 or 4. */
-  columns?: 2 | 3 | 4;
+  items: { title?: string; text?: string; image?: LandingImage }[];
+  /** Items side by side on wide screens: 2 to 6. */
+  columns?: 2 | 3 | 4 | 5 | 6;
   texts?: string;
+  background?: LandingImage;
+  /** A short line over the title, e.g. what the section is ("Why us"). */
+  eyebrow?: string;
 }) {
-  const grid = {
-    2: "sm:grid-cols-2",
-    3: "sm:grid-cols-2 lg:grid-cols-3",
-    4: "sm:grid-cols-2 lg:grid-cols-4",
-  }[columns];
   return (
-    <Section id="features" texts={texts} title={title} text={text}>
-      <ul className={cn("grid gap-4", grid)}>
+    <Section
+      id="features"
+      texts={texts}
+      band={band}
+      eyebrow={eyebrow}
+      title={title}
+      text={text}
+      background={background}
+    >
+      <ul className={cn("grid gap-4", CARD_COLUMNS[columns])}>
         {items.map((item, i) => (
           <li key={item.title ?? item.text}>
-            <Card className="h-full space-y-2 p-card">
+            <Card
+              className={cn(
+                "h-full space-y-2 p-card",
+                background && "border-white/30 bg-black/75 text-white",
+              )}
+            >
+              {item.image && (
+                <AiMarked generated={item.image.generated} kind={item.image.kind}>
+                  <img
+                    src={item.image.src}
+                    alt={item.image.alt}
+                    srcSet={item.image.srcSet}
+                    sizes={item.image.srcSet && "(min-width: 768px) 33vw, 100vw"}
+                    loading="lazy"
+                    className="aspect-video w-full rounded-md object-cover"
+                  />
+                </AiMarked>
+              )}
               {item.title && (
                 <h3 className="text-lg font-semibold" {...mark(texts, `items.${i}.title`)}>
                   {item.title}
@@ -563,14 +1369,17 @@ function FeaturesView({
 /** Records shown as cards, e.g. the classes a studio offers. */
 function RecordCardsView({
   texts,
+  band = "none",
+  eyebrow,
   id,
   title,
   text,
   cards,
   layout = "cards",
+  columns,
   icon,
   door,
-}: {
+}: Banded & {
   id: string;
   title?: string;
   text?: string;
@@ -580,18 +1389,34 @@ function RecordCardsView({
     text?: string;
     /** An amount of money, formatted: a price. */
     amount?: string;
+    /** A week's day for it, as YYYY-MM-DD in the app's time zone. */
+    day?: string;
     badge?: string;
     /** The badge's color by meaning; without one it is neutral. */
     tone?: "success" | "warning" | "danger";
     /** Where the card opens, e.g. its article. */
     href?: string;
-    picture?: { src: string; alt: string; width: number; height: number; generated?: boolean };
+    picture?: {
+      src: string;
+      alt: string;
+      width: number;
+      height: number;
+      generated?: boolean;
+      kind?: PictureKind;
+    };
   }[];
-  /** cards: a grid of cards; list: rows with a small picture; grid: the pictures, titled. */
-  layout?: "cards" | "list" | "grid";
+  /**
+   * cards: a grid of cards; list: rows with a small picture; grid: the pictures, titled; ledger:
+   * ruled rows with the amount as a figure column (look-breadth §3), for prices and accounts.
+   */
+  layout?: "cards" | "list" | "grid" | "ledger" | "week";
+  /** Cards or pictures side by side on wide screens, 2 to 6: cards 3 and a grid 4 when not said; a list or a ledger has none. */
+  columns?: 2 | 3 | 4 | 5 | 6;
   /** The model's icon, for a model with pictures: the placeholder where a record has none. */
   icon?: LucideIcon;
   texts?: string;
+  /** A short line over the title, e.g. what the section is ("Popular dishes"). */
+  eyebrow?: string;
   /**
    * A catalog's door: a search box and filter chips that open the model's list (`to`) with
    * the same address state, e.g. /?q=sofa or /?category=furniture.
@@ -617,22 +1442,27 @@ function RecordCardsView({
       card.title
     );
   // A record without a picture gets the placeholder when its model has pictures (it is given
-  // an icon then), so the cards stay even; a model without pictures keeps text cards.
-  const picture = (card: CardItem, className: string) =>
-    !card.picture ? (
-      icon && <PicturePlaceholder icon={icon} className={className} />
-    ) : (
-      <AiMarked generated={card.picture.generated} className="shrink-0">
+  // an icon then) and another card shown has one, so the cards stay even; a model without
+  // pictures, or a section of records without any, keeps text cards.
+  const pictured = cards.some((card) => card.picture);
+  const picture = (card: CardItem, className: string, linkImage = false) => {
+    if (!card.picture)
+      return icon && pictured && <PicturePlaceholder icon={icon} className={className} />;
+    const image = (
+      <AiMarked generated={card.picture.generated} kind={card.picture.kind} className="shrink-0">
         <img
           src={card.picture.src}
           alt={card.picture.alt}
           width={card.picture.width}
           height={card.picture.height}
           loading="lazy"
+          data-link-card-image={linkImage ? "" : undefined}
           className={className}
         />
       </AiMarked>
     );
+    return linkImage ? <div className="shrink-0 overflow-hidden">{image}</div> : image;
+  };
   const details = (card: CardItem) => (
     <>
       {card.amount && <p className="text-lg font-semibold tabular-nums">{card.amount}</p>}
@@ -645,9 +1475,19 @@ function RecordCardsView({
     </>
   );
   return (
-    <Section id={id} texts={texts} title={title} text={text}>
+    <Section
+      id={id}
+      texts={texts}
+      band={band}
+      eyebrow={eyebrow}
+      title={title}
+      text={text}
+      layout={layout ?? "cards"}
+    >
       {door && (
-        <div data-part="door" className="mb-8 space-y-4">
+        // On a phone the door stays short, so the first record's picture shows on the first
+        // screen: the choices are one row to swipe, not lines of their own.
+        <div data-part="door" className="mb-6 space-y-3 sm:mb-8 sm:space-y-4">
           {door.search && (
             <search>
               <form action={door.to} method="get" className="flex max-w-xl gap-2">
@@ -665,12 +1505,16 @@ function RecordCardsView({
             </search>
           )}
           {door.chips?.map((chip) => (
-            <nav key={chip.name} aria-label={chip.label} className="flex flex-wrap gap-2">
+            <nav
+              key={chip.name}
+              aria-label={chip.label}
+              className="-mx-5 flex gap-2 overflow-x-auto px-5 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 sm:pb-0"
+            >
               {chip.options.map((option) => (
                 <AppLink
                   key={option.value}
                   href={`${door.to}?${new URLSearchParams({ [chip.name]: option.value })}`}
-                  className="inline-flex min-h-11 items-center rounded-full border px-4 text-sm font-medium outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex min-h-11 shrink-0 items-center rounded-full border px-4 text-sm font-medium outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {option.label}
                 </AppLink>
@@ -679,7 +1523,73 @@ function RecordCardsView({
           ))}
         </div>
       )}
-      {layout === "list" ? (
+      {layout === "week" ? (
+        // Each day with records under its heading, days side by side on a wide screen (up to seven).
+        <div
+          data-layout="week"
+          className="grid gap-6 md:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]"
+        >
+          {[...new Set(cards.map((card) => card.day).filter((d): d is string => Boolean(d)))]
+            .sort()
+            .slice(0, 7)
+            .map((day) => (
+              <section key={day} data-part="day" aria-label={longDate(day)}>
+                <h3 className="border-b-2 border-foreground pb-2 text-sm font-semibold label-text">
+                  {longDate(day)}
+                </h3>
+                <ul className="divide-y">
+                  {cards
+                    .filter((card) => card.day === day)
+                    .map((card) => (
+                      <li
+                        key={card.key}
+                        className={cn("relative py-3", card.href && "hover:bg-hover")}
+                      >
+                        <p className="font-semibold">{heading(card)}</p>
+                        {card.text && (
+                          <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
+                            {card.text}
+                          </p>
+                        )}
+                      </li>
+                    ))}
+                </ul>
+              </section>
+            ))}
+        </div>
+      ) : layout === "ledger" ? (
+        <ul data-layout="ledger" className="border-t-2 border-foreground">
+          {cards.map((card) => (
+            <li
+              key={card.key}
+              className={cn(
+                "relative grid grid-cols-[1fr_auto] items-baseline gap-x-6 border-b py-4",
+                card.href && "hover:bg-hover",
+              )}
+            >
+              <div className="min-w-0">
+                <h3 className="text-lg font-semibold">{heading(card)}</h3>
+                {card.text && (
+                  <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{card.text}</p>
+                )}
+                {card.badge && (
+                  <p className="mt-2">
+                    <Badge variant={card.tone}>{card.badge}</Badge>
+                  </p>
+                )}
+              </div>
+              {card.amount && (
+                <p
+                  data-part="figure"
+                  className="text-right text-xl font-(--heading-weight) tabular-nums"
+                >
+                  {card.amount}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : layout === "list" ? (
         <ul className="divide-y border-y">
           {cards.map((card) => (
             <li
@@ -698,7 +1608,7 @@ function RecordCardsView({
           ))}
         </ul>
       ) : layout === "grid" ? (
-        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <ul className={cn("grid grid-cols-2 gap-3", PICTURE_COLUMNS[columns ?? 4])}>
           {cards.map((card) => (
             <li key={card.key} className="relative">
               <figure className="space-y-2">
@@ -712,16 +1622,17 @@ function RecordCardsView({
           ))}
         </ul>
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className={cn("grid gap-4", CARD_COLUMNS[columns ?? 3])}>
           {cards.map((card) => (
             <li key={card.key}>
               <Card
+                data-link-card={card.href && card.picture ? "" : undefined}
                 className={cn(
                   "relative flex h-full flex-col gap-2 overflow-hidden",
                   card.href && "hover:bg-hover",
                 )}
               >
-                {picture(card, "aspect-[3/2] w-full object-cover")}
+                {picture(card, "aspect-[3/2] w-full object-cover", Boolean(card.href))}
                 <div className="flex flex-1 flex-col gap-2 p-card">
                   <h3 className="text-lg font-semibold">{heading(card)}</h3>
                   {details(card)}
@@ -737,12 +1648,14 @@ function RecordCardsView({
 
 function PricingView({
   texts,
+  band = "none",
+  eyebrow,
   title,
   text,
   plans,
   link,
   highlight,
-}: {
+}: Banded & {
   title?: string;
   text?: string;
   /** The plan drawn forward, by its name. */
@@ -757,11 +1670,13 @@ function PricingView({
   }[];
   link?: LandingLink;
   texts?: string;
+  /** A short line over the title, e.g. what the section is ("Plans"). */
+  eyebrow?: string;
 }) {
   const forward = (name?: string) =>
     Boolean(highlight && name && name.trim().toLowerCase() === highlight.trim().toLowerCase());
   return (
-    <Section id="pricing" texts={texts} title={title} text={text}>
+    <Section id="pricing" texts={texts} band={band} eyebrow={eyebrow} title={title} text={text}>
       <ul className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         {plans.map((plan, i) => (
           <li key={plan.name}>
@@ -799,7 +1714,7 @@ function PricingView({
                 <ul className="flex-1 space-y-2">
                   {plan.features.map((feature, j) => (
                     <li key={feature} className="flex gap-2">
-                      <Check aria-hidden className="mt-0.5 size-5 shrink-0 text-primary" />
+                      <Check aria-hidden className="mt-0.5 size-5 shrink-0 text-primary-text" />
                       <span {...mark(texts, `items.${i}.features.${j}`)}>{feature}</span>
                     </li>
                   ))}
@@ -825,15 +1740,19 @@ function PricingView({
 
 function TestimonialsView({
   texts,
+  band = "none",
+  eyebrow,
   title,
   items,
   layout = "cards",
-}: {
+}: Banded & {
   title?: string;
   items: { quote?: string; name?: string; role?: string }[];
   /** cards: side by side; carousel: a row that scrolls sideways; one: the first quote, large. */
   layout?: "cards" | "carousel" | "one";
   texts?: string;
+  /** A short line over the title, e.g. what the section is ("Reviews"). */
+  eyebrow?: string;
 }) {
   const quote = (item: (typeof items)[number], i: number, large = false) => (
     <figure className={cn("space-y-4", large && "mx-auto max-w-3xl text-center")}>
@@ -854,7 +1773,14 @@ function TestimonialsView({
   );
   const first = items[0];
   return (
-    <Section id="testimonials" texts={texts} title={title}>
+    <Section
+      id="testimonials"
+      texts={texts}
+      band={band}
+      eyebrow={eyebrow}
+      title={title}
+      layout={layout ?? "cards"}
+    >
       {layout === "one" && first ? (
         quote(first, 0, true)
       ) : (
@@ -888,20 +1814,33 @@ function TestimonialsView({
 /** Questions that open in place; the browser handles the keyboard and the expanded state. */
 function FaqView({
   texts,
+  band = "none",
+  eyebrow,
   title,
   items,
   layout = "accordion",
-}: {
+  columns = 1,
+}: Banded & {
   title?: string;
   items: { question?: string; answer?: string }[];
   /** accordion: answers open on a click; list: every answer shown. */
   layout?: "accordion" | "list";
+  /** The list's questions side by side on wide screens: 1 or 2. */
+  columns?: 1 | 2;
   texts?: string;
+  /** A short line over the title, e.g. what the section is ("Questions"). */
+  eyebrow?: string;
 }) {
   if (layout === "list")
     return (
-      <Section id="faq" texts={texts} title={title}>
-        <dl className="max-w-3xl space-y-6">
+      <Section id="faq" texts={texts} band={band} eyebrow={eyebrow} title={title} layout="list">
+        <dl
+          className={
+            columns === 2
+              ? "grid gap-x-10 gap-y-6 md:grid-cols-2"
+              : cn("max-w-3xl space-y-6", INLINE)
+          }
+        >
           {items.map((item, i) => (
             <div key={item.question}>
               <dt className="font-semibold" {...mark(texts, `items.${i}.question`)}>
@@ -916,11 +1855,11 @@ function FaqView({
       </Section>
     );
   return (
-    <Section id="faq" texts={texts} title={title}>
-      <div className="max-w-3xl divide-y border-y">
+    <Section id="faq" texts={texts} band={band} eyebrow={eyebrow} title={title} layout="accordion">
+      <div className={cn("max-w-3xl divide-y border-y", INLINE)}>
         {items.map((item, i) => (
-          <details key={item.question} className="group">
-            <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 py-3 font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+          <details key={item.question} className="group py-1">
+            <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 py-2 font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
               <span {...mark(texts, `items.${i}.question`)}>{item.question}</span>
               <ChevronDown
                 aria-hidden
@@ -939,21 +1878,30 @@ function FaqView({
 
 function CallToActionView({
   texts,
+  background,
+  band: givenBand = "none",
   title,
   text,
   link,
-}: {
+}: Banded & {
   title: string;
   text?: string;
   link?: LandingLink;
   texts?: string;
+  background?: LandingImage;
 }) {
+  const band = background ? "primary" : givenBand;
   return (
-    <section
-      {...sectionHooks(texts)}
-      className="mx-auto my-(--section-gap) max-w-6xl rounded-lg border-(length:--section-border) bg-(--section-background) px-5 py-12"
-    >
-      <div className="rounded-xl bg-primary px-6 py-12 text-primary-foreground sm:px-12">
+    <section {...sectionHooks(texts)} {...frame(band, "py-12")} {...pictureFrame(background)}>
+      {background && <SectionBackdrop image={background} />}
+      {/* On the primary band the band is its box: the words on it, the button inverse. */}
+      <div
+        className={
+          band === "primary"
+            ? "py-4"
+            : "rounded-xl bg-primary px-6 py-12 text-primary-foreground sm:px-12"
+        }
+      >
         <h2
           className="text-[calc(1.5rem*var(--heading-scale))] leading-tight font-(--heading-weight) tracking-(--heading-tracking) [text-transform:var(--heading-case,none)] sm:text-[calc(2rem*var(--heading-scale))]"
           {...mark(texts, "title")}
@@ -968,7 +1916,10 @@ function CallToActionView({
         {link && (
           <Link
             to={link.to}
-            className={cn(buttonVariants({ variant: "secondary" }), "mt-8 h-12 px-6 text-base")}
+            className={cn(
+              buttonVariants({ variant: band === "primary" ? "default" : "secondary" }),
+              "mt-8 h-12 px-6 text-base",
+            )}
           >
             <span {...mark(texts, "button")}>{link.label}</span>
           </Link>
@@ -984,6 +1935,8 @@ function CallToActionView({
  */
 function ContactView({
   texts,
+  band = "none",
+  eyebrow,
   title,
   text,
   address,
@@ -992,7 +1945,7 @@ function ContactView({
   hours,
   thanks,
   form,
-}: {
+}: Banded & {
   title?: string;
   text?: string;
   address?: string;
@@ -1006,6 +1959,8 @@ function ContactView({
    */
   form?: (sent: () => void, human: () => boolean) => React.ReactNode;
   texts?: string;
+  /** A short line over the title, e.g. what the section is ("Visit us"). */
+  eyebrow?: string;
 }) {
   const [sent, setSent] = useState(false);
   const trap = useRef<HTMLInputElement>(null);
@@ -1015,7 +1970,7 @@ function ContactView({
       {address && (
         <div className="flex gap-3">
           <dt>
-            <MapPin aria-hidden className="mt-0.5 size-5 text-primary" />
+            <MapPin aria-hidden className="mt-0.5 size-5 text-primary-text" />
             <span className="sr-only">{w.address}</span>
           </dt>
           <dd>
@@ -1024,8 +1979,11 @@ function ContactView({
             </p>
             {/* A link, not an embedded map: no third party is called when the page opens. */}
             <a
-              href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(address)}`}
-              className="text-sm text-primary underline-offset-4 hover:underline"
+              href={contactHref(
+                `https://www.openstreetmap.org/search?query=${encodeURIComponent(address)}`,
+                address,
+              )}
+              className="inline-flex min-h-11 min-w-11 items-center lg:min-h-0 lg:min-w-0 text-sm text-primary-text underline-offset-4 hover:underline"
               rel="noopener noreferrer"
               target="_blank"
             >
@@ -1037,11 +1995,15 @@ function ContactView({
       {phone && (
         <div className="flex gap-3">
           <dt>
-            <Phone aria-hidden className="mt-0.5 size-5 text-primary" />
+            <Phone aria-hidden className="mt-0.5 size-5 text-primary-text" />
             <span className="sr-only">{w.phone}</span>
           </dt>
           <dd>
-            <a href={`tel:${phone.replace(/[^+\d]/g, "")}`} {...mark(texts, "phone")}>
+            <a
+              href={contactHref(`tel:${phone.replace(/[^+\d]/g, "")}`, phone)}
+              className="inline-flex min-h-11 min-w-11 items-center lg:min-h-0 lg:min-w-0"
+              {...mark(texts, "phone")}
+            >
               {phone}
             </a>
           </dd>
@@ -1050,11 +2012,15 @@ function ContactView({
       {email && (
         <div className="flex gap-3">
           <dt>
-            <Mail aria-hidden className="mt-0.5 size-5 text-primary" />
+            <Mail aria-hidden className="mt-0.5 size-5 text-primary-text" />
             <span className="sr-only">{w.email}</span>
           </dt>
           <dd>
-            <a href={`mailto:${email}`} {...mark(texts, "email")}>
+            <a
+              href={contactHref(`mailto:${email}`, email)}
+              className="inline-flex min-h-11 min-w-11 items-center lg:min-h-0 lg:min-w-0"
+              {...mark(texts, "email")}
+            >
               {email}
             </a>
           </dd>
@@ -1063,7 +2029,7 @@ function ContactView({
       {hours && (
         <div className="flex gap-3">
           <dt>
-            <Clock aria-hidden className="mt-0.5 size-5 text-primary" />
+            <Clock aria-hidden className="mt-0.5 size-5 text-primary-text" />
             <span className="sr-only">{w.openingHours}</span>
           </dt>
           <dd className="whitespace-pre-line" {...mark(texts, "hours")}>
@@ -1078,6 +2044,8 @@ function ContactView({
     <Section
       id="contact"
       texts={texts}
+      band={band}
+      eyebrow={eyebrow}
       title={title ?? (form ? w.contactUs : undefined)}
       text={text}
     >
@@ -1117,25 +2085,35 @@ function ContactView({
 /** Pictures in a grid; one opens large in a lightbox, with the arrow keys to move on. */
 function GalleryView({
   texts,
+  band = "none",
+  eyebrow,
   title,
   text,
   items,
-}: {
-  title?: string;
-  text?: string;
-  items: { image?: LandingImage; caption?: string }[];
-  texts?: string;
-}) {
+  columns = 3,
+  fit,
+  aspect,
+  focal,
+}: Banded &
+  MediaLook & {
+    title?: string;
+    text?: string;
+    items: { image?: LandingImage; caption?: string }[];
+    /** Pictures side by side on wide screens: 2 to 6. */
+    columns?: 2 | 3 | 4 | 5 | 6;
+    texts?: string;
+    /** A short line over the title, e.g. what the section is ("Our rooms"). */
+    eyebrow?: string;
+  }) {
   const pictures = items.filter((i): i is { image: LandingImage; caption?: string } =>
     Boolean(i.image),
   );
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(0);
   const show = (i: number) => setOpen((i + pictures.length) % pictures.length);
-  const current = pictures[open];
   return (
-    <Section id="gallery" texts={texts} title={title} text={text}>
-      <ul className="grid grid-cols-2 gap-3 md:grid-cols-3">
+    <Section id="gallery" texts={texts} band={band} eyebrow={eyebrow} title={title} text={text}>
+      <ul className={cn("grid grid-cols-2 gap-3", GALLERY_COLUMNS[columns])}>
         {pictures.map((item, i) => (
           <li key={item.image.src}>
             <figure>
@@ -1148,14 +2126,21 @@ function GalleryView({
                   dialog.current?.showModal();
                 }}
               >
-                <AiMarked generated={item.image.generated}>
+                <AiMarked generated={item.image.generated} kind={item.image.kind}>
                   <img
                     src={item.image.src}
                     alt={item.image.alt}
+                    srcSet={item.image.srcSet}
+                    sizes={
+                      item.image.srcSet &&
+                      `(min-width: 1024px) ${Math.ceil(100 / columns)}vw, (min-width: 768px) ${Math.ceil(100 / GALLERY_MIDDLE[columns])}vw, 50vw`
+                    }
                     loading="lazy"
-                    width={600}
-                    height={400}
-                    className="aspect-[3/2] w-full object-cover transition-transform hover:scale-105"
+                    {...mediaSize(aspect)}
+                    className={cn(
+                      "aspect-[3/2] w-full object-cover transition-transform hover:scale-105",
+                      mediaClasses({ fit, aspect, focal }),
+                    )}
                   />
                 </AiMarked>
               </button>
@@ -1171,69 +2156,248 @@ function GalleryView({
           </li>
         ))}
       </ul>
-      {/* The browser's own dialog: Escape closes it, focus stays inside. */}
-      <dialog
-        ref={dialog}
-        aria-label={current?.image.alt}
-        className="m-auto max-h-[92vh] w-[min(1200px,94vw)] bg-transparent p-0 backdrop:bg-black/85"
-        onClick={(e) => e.target === e.currentTarget && dialog.current?.close()}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowRight") show(open + 1);
-          if (e.key === "ArrowLeft") show(open - 1);
-        }}
-      >
-        {current && (
-          <figure className="relative">
-            {/* As wide as the picture, so the mark sits on its corner. */}
-            <AiMarked generated={current.image.generated} full className="mx-auto w-fit">
-              <img
-                src={current.image.src}
-                alt={current.image.alt}
-                className="mx-auto block max-h-[80vh] max-w-full rounded-lg"
-              />
-            </AiMarked>
-            {current.caption && (
-              <figcaption className="mt-3 text-center text-white">{current.caption}</figcaption>
-            )}
-            <div className="mt-3 flex justify-center gap-2">
-              {pictures.length > 1 && (
-                <button
-                  type="button"
-                  aria-label={w.previousPicture}
-                  className={buttonVariants({ variant: "secondary", size: "icon" })}
-                  onClick={() => show(open - 1)}
-                >
-                  <ChevronLeft aria-hidden />
-                </button>
-              )}
-              <button
-                type="button"
-                aria-label={w.close}
-                className={buttonVariants({ variant: "secondary", size: "icon" })}
-                onClick={() => dialog.current?.close()}
-              >
-                <X aria-hidden />
-              </button>
-              {pictures.length > 1 && (
-                <button
-                  type="button"
-                  aria-label={w.nextPicture}
-                  className={buttonVariants({ variant: "secondary", size: "icon" })}
-                  onClick={() => show(open + 1)}
-                >
-                  <ChevronRight aria-hidden />
-                </button>
-              )}
-            </div>
-          </figure>
-        )}
-      </dialog>
+      <PictureDialog dialog={dialog} pictures={pictures} open={open} show={show} />
     </Section>
   );
 }
 
+type MediaLook = {
+  fit?: "cover" | "contain";
+  aspect?: "landscape" | "portrait" | "square";
+  focal?: "center" | "top" | "bottom" | "left" | "right";
+};
+const MEDIA_ASPECT = {
+  landscape: "aspect-[3/2]",
+  portrait: "aspect-[3/4]",
+  square: "aspect-square",
+} as const;
+const MEDIA_FOCAL = {
+  center: "object-center",
+  top: "object-top",
+  bottom: "object-bottom",
+  left: "object-left",
+  right: "object-right",
+} as const;
+const mediaClasses = ({ fit, aspect, focal }: MediaLook) =>
+  cn(
+    fit && (fit === "contain" ? "object-contain" : "object-cover"),
+    aspect && MEDIA_ASPECT[aspect],
+    focal && MEDIA_FOCAL[focal],
+  );
+const mediaSize = (aspect: MediaLook["aspect"]) => ({
+  width: 600,
+  height: aspect === "portrait" ? 800 : aspect === "square" ? 600 : 400,
+});
+
+/** Added only when a finite section presentation is chosen; no control-density changes. */
+export function SectionPresentation({
+  rhythm,
+  measure,
+  children,
+}: {
+  rhythm?: "compact" | "standard" | "airy";
+  measure?: "reading" | "wide";
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      data-section-presentation=""
+      data-rhythm={rhythm}
+      data-measure={measure}
+      className="contents"
+    >
+      {children}
+    </div>
+  );
+}
+
+function MediaTextView({
+  id,
+  texts,
+  band = "none",
+  eyebrow,
+  title,
+  text,
+  image,
+  items,
+  caption,
+  link,
+  layout = "split",
+  imageSide = "left",
+  fit = "cover",
+  aspect = "landscape",
+  focal = "center",
+}: Banded &
+  MediaLook & {
+    id: string;
+    texts?: string;
+    eyebrow?: string;
+    title?: string;
+    text?: string;
+    image?: LandingImage;
+    caption?: string;
+    link?: LandingLink;
+    items?: { image: LandingImage }[];
+    layout?: "split" | "stacked" | "collage";
+    imageSide?: "left" | "right";
+  }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(0);
+  const collage = layout === "collage";
+  const pictures: { image: LandingImage; caption?: string }[] = [
+    ...(image ? [{ image, caption }] : []),
+    ...(items ?? []),
+  ];
+  // Lazy images can use their rendered width; the fallback allows for the desktop overlap.
+  const collageSizes =
+    pictures.length < 2
+      ? "auto, 100vw"
+      : `auto, (min-width: 640px) calc(${Math.ceil(100 / pictures.length)}vw + 1rem), 50vw`;
+  const show = (index: number) => setOpen((index + pictures.length) % pictures.length);
+  return (
+    <section
+      {...sectionHooks(texts)}
+      aria-labelledby={title ? `${id}-title` : undefined}
+      data-layout={layout}
+      {...frame(band, "py-12")}
+    >
+      <div
+        className={cn("grid items-center gap-8", image && layout === "split" && "lg:grid-cols-2")}
+      >
+        {/* Source and keyboard order stay text then picture, independent of visual side. */}
+        <div className="min-w-0">
+          {eyebrow && <Eyebrow texts={texts}>{eyebrow}</Eyebrow>}
+          {title && (
+            <h2
+              id={`${id}-title`}
+              className={cn(
+                "text-[calc(1.5rem*var(--heading-scale))] leading-tight font-(--heading-weight) tracking-(--heading-tracking) [text-transform:var(--heading-case,none)]",
+                ALIGN,
+              )}
+              {...mark(texts, "title")}
+            >
+              {title}
+            </h2>
+          )}
+          {text && (
+            <div className="mt-3 max-w-2xl space-y-3 text-lg" {...mark(texts, "text")}>
+              {text.split(/\n\s*\n/).map((paragraph, position) => (
+                <p key={`${position}:${paragraph}`}>{paragraph}</p>
+              ))}
+            </div>
+          )}
+          {link && (
+            <Link to={link.to} className={cn(buttonVariants(), "mt-5")} {...mark(texts, "button")}>
+              {link.label}
+            </Link>
+          )}
+        </div>
+        {collage && pictures.length > 0 && (
+          <ul
+            className={cn(
+              "grid gap-3 sm:flex sm:items-start sm:gap-0 sm:pb-4",
+              pictures.length > 1 && "grid-cols-2",
+            )}
+          >
+            {pictures.map(({ image: photo, caption: note }, index) => (
+              <li
+                key={`${index}:${photo.src}`}
+                className={cn(
+                  "relative min-w-0 flex-1 focus-within:z-10",
+                  index > 0 && "sm:-ms-4",
+                  index % 2 === 1 && "sm:mt-4",
+                )}
+              >
+                <figure>
+                  <button
+                    type="button"
+                    aria-label={w.openPicture(photo.alt)}
+                    className="block w-full overflow-hidden rounded-lg border-2 border-background bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    onClick={() => {
+                      show(index);
+                      dialog.current?.showModal();
+                    }}
+                  >
+                    <AiMarked generated={photo.generated} kind={photo.kind}>
+                      <img
+                        src={photo.src}
+                        alt={photo.alt}
+                        srcSet={photo.srcSet}
+                        sizes={photo.srcSet && collageSizes}
+                        loading="lazy"
+                        {...mediaSize(aspect)}
+                        className={cn("block w-full", mediaClasses({ fit, aspect, focal }))}
+                      />
+                    </AiMarked>
+                  </button>
+                  {note && (
+                    <figcaption
+                      className="mt-2 text-sm text-muted-foreground"
+                      {...mark(texts, "caption")}
+                    >
+                      {note}
+                    </figcaption>
+                  )}
+                </figure>
+              </li>
+            ))}
+          </ul>
+        )}
+        {!collage && image && (
+          <figure
+            className={cn(
+              "min-w-0",
+              layout === "split" && imageSide === "left" && "lg:order-first",
+            )}
+          >
+            <button
+              type="button"
+              className="block w-full overflow-hidden rounded-lg bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              aria-label={w.openPicture(image.alt)}
+              onClick={() => dialog.current?.showModal()}
+            >
+              <AiMarked generated={image.generated} kind={image.kind}>
+                <img
+                  src={image.src}
+                  alt={image.alt}
+                  srcSet={image.srcSet}
+                  sizes={
+                    image.srcSet &&
+                    (layout === "split" ? "(min-width: 1024px) 50vw, 100vw" : "100vw")
+                  }
+                  loading="lazy"
+                  {...mediaSize(aspect)}
+                  className={cn("block w-full", mediaClasses({ fit, aspect, focal }))}
+                />
+              </AiMarked>
+            </button>
+            {caption && (
+              <figcaption
+                className="mt-2 text-sm text-muted-foreground"
+                {...mark(texts, "caption")}
+              >
+                {caption}
+              </figcaption>
+            )}
+          </figure>
+        )}
+      </div>
+      <PictureDialog
+        dialog={dialog}
+        pictures={collage ? pictures : image ? [{ image, caption }] : []}
+        open={collage ? open : 0}
+        show={collage ? show : () => {}}
+      />
+    </section>
+  );
+}
+export function MediaText(props: Parameters<typeof MediaTextView>[0]) {
+  return MediaTextView(translated(props));
+}
+
 /** The keys whose texts a person reads: those go through tx; addresses, records and markers do not. */
 const TEXT_KEYS = new Set([
+  "eyebrow",
   "title",
   "subtitle",
   "text",
@@ -1273,6 +2437,10 @@ export function LandingLayout(props: Parameters<typeof LandingLayoutView>[0]) {
 
 export function Section(props: Parameters<typeof SectionView>[0]) {
   return SectionView(translated(props));
+}
+
+export function TextSection(props: Parameters<typeof TextSectionView>[0]) {
+  return TextSectionView(translated(props));
 }
 
 export function Hero(props: Parameters<typeof HeroView>[0]) {

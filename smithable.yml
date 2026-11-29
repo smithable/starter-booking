@@ -27,6 +27,7 @@ models:
 
   Session:
     description: One scheduled occurrence of a class.
+    namedBy: [classType, startsAt]     # "Hatha · Mon 19 Oct, 08:00"
     fields:
       classType: ClassType!
       instructor: Instructor!
@@ -37,11 +38,16 @@ models:
 
   Booking:
     description: A member's place in a session.
+    namedBy: session                   # named as its session is
     fields:
       session: Session!  unique         # private access: one booking per member and session
+      attendee: User                    # whose place it is: staff book for a member, a member for themselves
+    ownedBy: attendee                   # left empty, the one who books; only staff may choose someone else
     capacity:                           # a session never has more bookings than its capacity
       per: session
       max: session.capacity
+      closes: session.startsAt          # booking until the class starts
+      cancelUntil: session.startsAt     # and cancelling (e.g. "2 hours before session.startsAt")
 
   Post:
     description: News and articles on the studio's blog.
@@ -61,7 +67,30 @@ models:
       email: email!
       message: text!
 
+actions:
+  publish:
+    on: Post
+    when: { status: draft }
+    set: { status: published }
+    intent: The post is out for everyone to read.
+
+# What the app does on a clock: a reminder the day before, and a post out on its date.
+timers:
+  morning: { every: day, at: "06:30" }  # raises its event; the day's bookings below mail it
+  remind:
+    on: Booking
+    at: 1 day before session.startsAt   # raises its event; the reminder below mails it
+  publish:
+    on: Post
+    at: publishedOn
+    where: { status: draft }
+    run: publish
+
 outgoing:
+  reminder:
+    when: remind
+    to: mail
+    recipient: owner
   bookingMade:
     when: Booking created
     to: mail
@@ -74,12 +103,24 @@ outgoing:
     when: Booking deleted
     to: mail
     recipient: owner
+  sessionMoved:
+    when: Session changed
+    fields: [startsAt]                # only a new time counts
+    show: [classType, startsAt, instructor]   # the mail lists these, not the capacity
+    previous: true                    # and says what the time was
+    to: mail
+    recipient: bookings.owner        # one mail per booking, to the member who booked
+  todaysBookings:
+    when: morning
+    to: mail
+    recipient: admin                 # the owner sees who comes today
+    list: { model: Booking, when: session.startsAt, within: today, columns: [session, attendee] }
 
 pages:
   home:
     route: /
     landing:
-      hero: { button: schedule, shortcuts: [schedule, blog] }   # round links over the picture's edge
+      hero: { button: schedule, secondButton: blog }
       classes: { records: ClassType }
       estimate:                         # does a monthly pass pay off? Worked out as you type
         calculator:
@@ -100,8 +141,12 @@ pages:
       footer:
   schedule:                           # the week's classes, for visitors too
     calendar: { model: Session, duration: classType.durationMinutes }
+    filters: [classType, instructor]  # a timetable by class and by teacher
   sessions:                           # the staff's list of sessions
     crud: Session
+    filters: [classType, instructor, startsAt]
+    defaultFilter: { startsAt: upcoming }   # opens on what is to come; All shows the past too
+    sortable: [startsAt, capacity]
   class-types:
     crud: ClassType
     filters: [level]
@@ -111,6 +156,13 @@ pages:
     crud: Message
   blog:                               # the studio's articles, for visitors too
     articles: Post
+  about:                              # a page of parts: the story, who teaches, questions
+    sections:
+      story:
+        mediaText:
+        button: schedule
+      team: { records: Instructor }
+      faq:
   privacy:
     route: /privacy
     legal: privacy                      # written from the app: who runs it, what it stores, cookies, mail
@@ -119,5 +171,20 @@ pages:
     filters: [status]
   my-bookings:                        # a member's own bookings (private access)
     crud: Booking
+    sections:
+      cancelling: { text: }             # a note under the list
+  bookings:                           # the staff's day: who comes to today's classes
+    crud: Booking
+    filters: [session.startsAt, session.classType]
+    defaultFilter: { session.startsAt: today }
   admin:
     data: all                      # every model, for administrators
+
+# The menus: what members use first, then the studio's setup and its website. A page in no menu
+# is in none, so every page people open is named here.
+navigation:
+  schedule: [schedule, my-bookings, sessions, bookings]
+  messages: [messages]
+  studioSetup: [class-types, instructors]
+  website: [blog, about, posts, home]
+  admin: [admin]

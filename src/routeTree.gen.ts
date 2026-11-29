@@ -10,14 +10,24 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AppCardRouteImport } from './routes/app-card'
+import { Route as EventsRouteImport } from './routes/events'
 import { Route as HealthRouteImport } from './routes/health'
 import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
+import { Route as Char91_devChar93ActRouteImport } from './routes/[_dev]/act'
+import { Route as Char91_devChar93AskRouteImport } from './routes/[_dev]/ask'
+import { Route as Char91_devChar93ClockRouteImport } from './routes/[_dev]/clock'
+import { Route as Char91_devChar93MovesRouteImport } from './routes/[_dev]/moves'
+import { Route as AboutIndexRouteImport } from './routes/about/index'
 import { Route as AdminIndexRouteImport } from './routes/admin/index'
 import { Route as AdminActivityRouteImport } from './routes/admin/activity'
 import { Route as BlogIndexRouteImport } from './routes/blog/index'
 import { Route as BlogAddressRouteImport } from './routes/blog/$address'
+import { Route as BookingsIndexRouteImport } from './routes/bookings/index'
+import { Route as BookingsIdRouteImport } from './routes/bookings/$id'
+import { Route as BookingsNewRouteImport } from './routes/bookings/new'
 import { Route as ClassTypesIndexRouteImport } from './routes/class-types/index'
 import { Route as ClassTypesIdRouteImport } from './routes/class-types/$id'
 import { Route as ClassTypesNewRouteImport } from './routes/class-types/new'
@@ -66,6 +76,16 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppCardRoute = AppCardRouteImport.update({
+  id: '/app-card',
+  path: '/app-card',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EventsRoute = EventsRouteImport.update({
+  id: '/events',
+  path: '/events',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const HealthRoute = HealthRouteImport.update({
   id: '/health',
   path: '/health',
@@ -86,6 +106,31 @@ const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
   path: '/sitemap.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
+const Char91_devChar93ActRoute = Char91_devChar93ActRouteImport.update({
+  id: '/_dev/act',
+  path: '/_dev/act',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const Char91_devChar93AskRoute = Char91_devChar93AskRouteImport.update({
+  id: '/_dev/ask',
+  path: '/_dev/ask',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const Char91_devChar93ClockRoute = Char91_devChar93ClockRouteImport.update({
+  id: '/_dev/clock',
+  path: '/_dev/clock',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const Char91_devChar93MovesRoute = Char91_devChar93MovesRouteImport.update({
+  id: '/_dev/moves',
+  path: '/_dev/moves',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AboutIndexRoute = AboutIndexRouteImport.update({
+  id: '/about/',
+  path: '/about/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminIndexRoute = AdminIndexRouteImport.update({
   id: '/admin/',
   path: '/admin/',
@@ -104,6 +149,21 @@ const BlogIndexRoute = BlogIndexRouteImport.update({
 const BlogAddressRoute = BlogAddressRouteImport.update({
   id: '/blog/$address',
   path: '/blog/$address',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BookingsIndexRoute = BookingsIndexRouteImport.update({
+  id: '/bookings/',
+  path: '/bookings/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BookingsIdRoute = BookingsIdRouteImport.update({
+  id: '/bookings/$id',
+  path: '/bookings/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BookingsNewRoute = BookingsNewRouteImport.update({
+  id: '/bookings/new',
+  path: '/bookings/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ClassTypesIndexRoute = ClassTypesIndexRouteImport.update({
@@ -319,12 +379,20 @@ const FilesModelIdFieldNRoute = FilesModelIdFieldNRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/app-card': typeof AppCardRoute
+  '/events': typeof EventsRoute
   '/health': typeof HealthRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sign-in': typeof SignInRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/_dev/act': typeof Char91_devChar93ActRoute
+  '/_dev/ask': typeof Char91_devChar93AskRoute
+  '/_dev/clock': typeof Char91_devChar93ClockRoute
+  '/_dev/moves': typeof Char91_devChar93MovesRoute
   '/admin/activity': typeof AdminActivityRoute
   '/blog/$address': typeof BlogAddressRoute
+  '/bookings/$id': typeof BookingsIdRoute
+  '/bookings/new': typeof BookingsNewRoute
   '/class-types/$id': typeof ClassTypesIdRoute
   '/class-types/new': typeof ClassTypesNewRoute
   '/instructors/$id': typeof InstructorsIdRoute
@@ -337,8 +405,10 @@ export interface FileRoutesByFullPath {
   '/posts/new': typeof PostsNewRoute
   '/sessions/$id': typeof SessionsIdRoute
   '/sessions/new': typeof SessionsNewRoute
+  '/about/': typeof AboutIndexRoute
   '/admin/': typeof AdminIndexRoute
   '/blog/': typeof BlogIndexRoute
+  '/bookings/': typeof BookingsIndexRoute
   '/class-types/': typeof ClassTypesIndexRoute
   '/instructors/': typeof InstructorsIndexRoute
   '/messages/': typeof MessagesIndexRoute
@@ -372,12 +442,20 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/app-card': typeof AppCardRoute
+  '/events': typeof EventsRoute
   '/health': typeof HealthRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sign-in': typeof SignInRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/_dev/act': typeof Char91_devChar93ActRoute
+  '/_dev/ask': typeof Char91_devChar93AskRoute
+  '/_dev/clock': typeof Char91_devChar93ClockRoute
+  '/_dev/moves': typeof Char91_devChar93MovesRoute
   '/admin/activity': typeof AdminActivityRoute
   '/blog/$address': typeof BlogAddressRoute
+  '/bookings/$id': typeof BookingsIdRoute
+  '/bookings/new': typeof BookingsNewRoute
   '/class-types/$id': typeof ClassTypesIdRoute
   '/class-types/new': typeof ClassTypesNewRoute
   '/instructors/$id': typeof InstructorsIdRoute
@@ -390,8 +468,10 @@ export interface FileRoutesByTo {
   '/posts/new': typeof PostsNewRoute
   '/sessions/$id': typeof SessionsIdRoute
   '/sessions/new': typeof SessionsNewRoute
+  '/about': typeof AboutIndexRoute
   '/admin': typeof AdminIndexRoute
   '/blog': typeof BlogIndexRoute
+  '/bookings': typeof BookingsIndexRoute
   '/class-types': typeof ClassTypesIndexRoute
   '/instructors': typeof InstructorsIndexRoute
   '/messages': typeof MessagesIndexRoute
@@ -426,12 +506,20 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/app-card': typeof AppCardRoute
+  '/events': typeof EventsRoute
   '/health': typeof HealthRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sign-in': typeof SignInRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/_dev/act': typeof Char91_devChar93ActRoute
+  '/_dev/ask': typeof Char91_devChar93AskRoute
+  '/_dev/clock': typeof Char91_devChar93ClockRoute
+  '/_dev/moves': typeof Char91_devChar93MovesRoute
   '/admin/activity': typeof AdminActivityRoute
   '/blog/$address': typeof BlogAddressRoute
+  '/bookings/$id': typeof BookingsIdRoute
+  '/bookings/new': typeof BookingsNewRoute
   '/class-types/$id': typeof ClassTypesIdRoute
   '/class-types/new': typeof ClassTypesNewRoute
   '/instructors/$id': typeof InstructorsIdRoute
@@ -444,8 +532,10 @@ export interface FileRoutesById {
   '/posts/new': typeof PostsNewRoute
   '/sessions/$id': typeof SessionsIdRoute
   '/sessions/new': typeof SessionsNewRoute
+  '/about/': typeof AboutIndexRoute
   '/admin/': typeof AdminIndexRoute
   '/blog/': typeof BlogIndexRoute
+  '/bookings/': typeof BookingsIndexRoute
   '/class-types/': typeof ClassTypesIndexRoute
   '/instructors/': typeof InstructorsIndexRoute
   '/messages/': typeof MessagesIndexRoute
@@ -481,12 +571,20 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/app-card'
+    | '/events'
     | '/health'
     | '/robots.txt'
     | '/sign-in'
     | '/sitemap.xml'
+    | '/_dev/act'
+    | '/_dev/ask'
+    | '/_dev/clock'
+    | '/_dev/moves'
     | '/admin/activity'
     | '/blog/$address'
+    | '/bookings/$id'
+    | '/bookings/new'
     | '/class-types/$id'
     | '/class-types/new'
     | '/instructors/$id'
@@ -499,8 +597,10 @@ export interface FileRouteTypes {
     | '/posts/new'
     | '/sessions/$id'
     | '/sessions/new'
+    | '/about/'
     | '/admin/'
     | '/blog/'
+    | '/bookings/'
     | '/class-types/'
     | '/instructors/'
     | '/messages/'
@@ -534,12 +634,20 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/app-card'
+    | '/events'
     | '/health'
     | '/robots.txt'
     | '/sign-in'
     | '/sitemap.xml'
+    | '/_dev/act'
+    | '/_dev/ask'
+    | '/_dev/clock'
+    | '/_dev/moves'
     | '/admin/activity'
     | '/blog/$address'
+    | '/bookings/$id'
+    | '/bookings/new'
     | '/class-types/$id'
     | '/class-types/new'
     | '/instructors/$id'
@@ -552,8 +660,10 @@ export interface FileRouteTypes {
     | '/posts/new'
     | '/sessions/$id'
     | '/sessions/new'
+    | '/about'
     | '/admin'
     | '/blog'
+    | '/bookings'
     | '/class-types'
     | '/instructors'
     | '/messages'
@@ -587,12 +697,20 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/app-card'
+    | '/events'
     | '/health'
     | '/robots.txt'
     | '/sign-in'
     | '/sitemap.xml'
+    | '/_dev/act'
+    | '/_dev/ask'
+    | '/_dev/clock'
+    | '/_dev/moves'
     | '/admin/activity'
     | '/blog/$address'
+    | '/bookings/$id'
+    | '/bookings/new'
     | '/class-types/$id'
     | '/class-types/new'
     | '/instructors/$id'
@@ -605,8 +723,10 @@ export interface FileRouteTypes {
     | '/posts/new'
     | '/sessions/$id'
     | '/sessions/new'
+    | '/about/'
     | '/admin/'
     | '/blog/'
+    | '/bookings/'
     | '/class-types/'
     | '/instructors/'
     | '/messages/'
@@ -641,12 +761,20 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AppCardRoute: typeof AppCardRoute
+  EventsRoute: typeof EventsRoute
   HealthRoute: typeof HealthRoute
   RobotsDottxtRoute: typeof RobotsDottxtRoute
   SignInRoute: typeof SignInRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
+  Char91_devChar93ActRoute: typeof Char91_devChar93ActRoute
+  Char91_devChar93AskRoute: typeof Char91_devChar93AskRoute
+  Char91_devChar93ClockRoute: typeof Char91_devChar93ClockRoute
+  Char91_devChar93MovesRoute: typeof Char91_devChar93MovesRoute
   AdminActivityRoute: typeof AdminActivityRoute
   BlogAddressRoute: typeof BlogAddressRoute
+  BookingsIdRoute: typeof BookingsIdRoute
+  BookingsNewRoute: typeof BookingsNewRoute
   ClassTypesIdRoute: typeof ClassTypesIdRoute
   ClassTypesNewRoute: typeof ClassTypesNewRoute
   InstructorsIdRoute: typeof InstructorsIdRoute
@@ -659,8 +787,10 @@ export interface RootRouteChildren {
   PostsNewRoute: typeof PostsNewRoute
   SessionsIdRoute: typeof SessionsIdRoute
   SessionsNewRoute: typeof SessionsNewRoute
+  AboutIndexRoute: typeof AboutIndexRoute
   AdminIndexRoute: typeof AdminIndexRoute
   BlogIndexRoute: typeof BlogIndexRoute
+  BookingsIndexRoute: typeof BookingsIndexRoute
   ClassTypesIndexRoute: typeof ClassTypesIndexRoute
   InstructorsIndexRoute: typeof InstructorsIndexRoute
   MessagesIndexRoute: typeof MessagesIndexRoute
@@ -701,6 +831,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/app-card': {
+      id: '/app-card'
+      path: '/app-card'
+      fullPath: '/app-card'
+      preLoaderRoute: typeof AppCardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/events': {
+      id: '/events'
+      path: '/events'
+      fullPath: '/events'
+      preLoaderRoute: typeof EventsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/health': {
       id: '/health'
       path: '/health'
@@ -729,6 +873,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SitemapDotxmlRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_dev/act': {
+      id: '/_dev/act'
+      path: '/_dev/act'
+      fullPath: '/_dev/act'
+      preLoaderRoute: typeof Char91_devChar93ActRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_dev/ask': {
+      id: '/_dev/ask'
+      path: '/_dev/ask'
+      fullPath: '/_dev/ask'
+      preLoaderRoute: typeof Char91_devChar93AskRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_dev/clock': {
+      id: '/_dev/clock'
+      path: '/_dev/clock'
+      fullPath: '/_dev/clock'
+      preLoaderRoute: typeof Char91_devChar93ClockRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_dev/moves': {
+      id: '/_dev/moves'
+      path: '/_dev/moves'
+      fullPath: '/_dev/moves'
+      preLoaderRoute: typeof Char91_devChar93MovesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/about/': {
+      id: '/about/'
+      path: '/about'
+      fullPath: '/about/'
+      preLoaderRoute: typeof AboutIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/': {
       id: '/admin/'
       path: '/admin'
@@ -755,6 +934,27 @@ declare module '@tanstack/react-router' {
       path: '/blog/$address'
       fullPath: '/blog/$address'
       preLoaderRoute: typeof BlogAddressRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/bookings/': {
+      id: '/bookings/'
+      path: '/bookings'
+      fullPath: '/bookings/'
+      preLoaderRoute: typeof BookingsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/bookings/$id': {
+      id: '/bookings/$id'
+      path: '/bookings/$id'
+      fullPath: '/bookings/$id'
+      preLoaderRoute: typeof BookingsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/bookings/new': {
+      id: '/bookings/new'
+      path: '/bookings/new'
+      fullPath: '/bookings/new'
+      preLoaderRoute: typeof BookingsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/class-types/': {
@@ -1067,12 +1267,20 @@ const FilesModelIdFieldRouteWithChildren =
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AppCardRoute: AppCardRoute,
+  EventsRoute: EventsRoute,
   HealthRoute: HealthRoute,
   RobotsDottxtRoute: RobotsDottxtRoute,
   SignInRoute: SignInRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
+  Char91_devChar93ActRoute: Char91_devChar93ActRoute,
+  Char91_devChar93AskRoute: Char91_devChar93AskRoute,
+  Char91_devChar93ClockRoute: Char91_devChar93ClockRoute,
+  Char91_devChar93MovesRoute: Char91_devChar93MovesRoute,
   AdminActivityRoute: AdminActivityRoute,
   BlogAddressRoute: BlogAddressRoute,
+  BookingsIdRoute: BookingsIdRoute,
+  BookingsNewRoute: BookingsNewRoute,
   ClassTypesIdRoute: ClassTypesIdRoute,
   ClassTypesNewRoute: ClassTypesNewRoute,
   InstructorsIdRoute: InstructorsIdRoute,
@@ -1085,8 +1293,10 @@ const rootRouteChildren: RootRouteChildren = {
   PostsNewRoute: PostsNewRoute,
   SessionsIdRoute: SessionsIdRoute,
   SessionsNewRoute: SessionsNewRoute,
+  AboutIndexRoute: AboutIndexRoute,
   AdminIndexRoute: AdminIndexRoute,
   BlogIndexRoute: BlogIndexRoute,
+  BookingsIndexRoute: BookingsIndexRoute,
   ClassTypesIndexRoute: ClassTypesIndexRoute,
   InstructorsIndexRoute: InstructorsIndexRoute,
   MessagesIndexRoute: MessagesIndexRoute,
