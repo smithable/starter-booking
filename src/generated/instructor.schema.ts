@@ -4,11 +4,14 @@ import { z } from "zod";
 import * as schema from "#/db/schema";
 import { w } from "#/kit/words";
 
-/** What a instructor's form sends, checked. */
-export const instructorSchema = createInsertSchema(schema.instructors, {
+/** What a instructor may be given: a form's values and what the app fills (an action's set). */
+export const instructorSettable = createInsertSchema(schema.instructors, {
   name: (s) => s.trim().min(1, w.required).max(200, w.atMostCharacters(200)),
   bio: (s) => s.max(50000, w.atMostCharacters(50000)),
-  portrait: z.object({ file: z.string().regex(/^instructor\/[a-f0-9]{24}\.webp$/), alt: z.string().trim().max(200), width: z.int().positive(), height: z.int().positive(), generated: z.literal(true).optional(), receipt: z.string().max(64).optional() }).nullish(),
+  portrait: z.object({ file: z.string().regex(/^instructor\/[a-f0-9]{24}\.webp$/), alt: z.string().trim().max(200), width: z.int().positive(), height: z.int().positive(), generated: z.literal(true).optional(), kind: z.enum(["ai-realistic", "ai-drawn", "photograph"]).optional(), smaller: z.array(z.object({ file: z.string().regex(/^instructor\/[a-f0-9]{24}\.webp$/), width: z.union([z.literal(480), z.literal(960)]), height: z.int().positive() })).max(2).optional(), receipt: z.string().max(64).optional() }).nullish(),
 }).omit({ id: true, ownerId: true, createdAt: true, updatedAt: true });
+/** What a instructor's form sends, checked. */
+export const instructorSchema = instructorSettable;
 
+export type InstructorSettable = z.output<typeof instructorSettable>;
 export type InstructorValues = z.output<typeof instructorSchema>;

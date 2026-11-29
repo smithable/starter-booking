@@ -11,16 +11,19 @@ export function Overflow({
   children,
   max = 3,
   inRow = false,
+  all = false,
 }: {
   children: React.ReactNode;
   max?: number;
   inRow?: boolean;
+  /** Every action behind the "…" button, however few (a list's actions: menu, look-gap §4). */
+  all?: boolean;
 }) {
   // Actions the viewer may not run render nothing and do not count.
   const items = Children.toArray(children);
-  const shown = inRow ? 2 : max;
+  const shown = all ? 0 : inRow ? 2 : max;
   if (items.length <= shown) return <>{items}</>;
-  const keep = inRow ? 1 : max;
+  const keep = all ? 0 : inRow ? 1 : max;
   return (
     <>
       {items.slice(0, keep)}
@@ -36,8 +39,8 @@ export function Overflow({
         <div
           className={
             inRow
-              ? "absolute right-full top-1/2 z-30 mr-1 flex -translate-y-1/2 gap-1 whitespace-nowrap rounded-md border bg-card p-1 text-card-foreground shadow-md"
-              : "absolute right-0 top-full z-30 mt-1 flex min-w-48 flex-col items-stretch gap-1 rounded-md border bg-card p-1 text-card-foreground shadow-md"
+              ? "absolute right-full top-1/2 z-30 mr-1 flex -translate-y-1/2 gap-1 pointer-coarse:gap-2 whitespace-nowrap rounded-md border bg-card p-1 text-card-foreground shadow-md"
+              : "absolute right-0 top-full z-30 mt-1 flex min-w-48 flex-col items-stretch gap-1 pointer-coarse:gap-2 rounded-md border bg-card p-1 text-card-foreground shadow-md"
           }
         >
           {items.slice(keep)}

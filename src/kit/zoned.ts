@@ -35,6 +35,16 @@ export function wallTime(instant: Date, timeZone?: string): string {
   return new Date(instant.getTime() + shift).toISOString().slice(0, 16);
 }
 
+/** An instant as ISO in a time zone, with its offset: "2026-09-30T09:00:00+03:00". */
+export function isoIn(instant: Date, timeZone?: string): string {
+  const shift = timeZone
+    ? offsetAt(instant.getTime(), timeZone)
+    : -instant.getTimezoneOffset() * 60_000;
+  const minutes = Math.abs(shift) / 60_000;
+  const part = (n: number) => String(Math.floor(n)).padStart(2, "0");
+  return `${new Date(instant.getTime() + shift).toISOString().slice(0, 19)}${shift < 0 ? "-" : "+"}${part(minutes / 60)}:${part(minutes % 60)}`;
+}
+
 /**
  * The instant a wall time ("2026-09-30T09:00") is in `timeZone`. Around a change to or from summer
  * time both offsets are tried: a wall time that happens twice (03:30 on the autumn night) is its
@@ -48,4 +58,72 @@ export function instantOf(wall: string, timeZone?: string): Date {
   const shows = (t: number) => wallTime(new Date(t), timeZone) === wall.slice(0, 16);
   const fits = [before, after].filter(shows).sort((a, b) => a - b);
   return new Date(fits[0] ?? before);
+}
+
+/** A date filter's relative values: resolved when the query runs, in the app's time zone. */
+export const RELATIVE = [
+  "upcoming",
+  "past",
+  "today",
+  "thisWeek",
+  "thisMonth",
+  "lastMonth",
+  "thisYear",
+] as const;
+export type Relative = (typeof RELATIVE)[number];
+
+/** The day `days` after a date ("2026-10-05"), as a date. */
+const shifted = (day: string, days: number) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The days a relative value spans, from (inclusive) to (exclusive), as "YYYY-MM-DD" in the
+ * app's time zone; "upcoming" and "past" have one open side. A week starts on Monday.
+ */
+export function relativeDays(
+  value: Relative,
+  now: Date,
+  timeZone?: string,
+): { from?: string; to?: string } {
+  const today = wallTime(now, timeZone).slice(0, 10);
+  if (value === "upcoming") return { from: today };
+  if (value === "past") return { to: today };
+  if (value === "today") return { from: today, to: shifted(today, 1) };
+  if (value === "thisWeek") {
+    const weekday = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7;
+    const monday = shifted(today, -weekday);
+    return { from: monday, to: shifted(monday, 7) };
+  }
+  if (value === "thisYear") {
+    const year = Number(today.slice(0, 4));
+    return { from: `${year}-01-01`, to: `${year + 1}-01-01` };
+  }
+  const first = `${today.slice(0, 7)}-01`;
+  if (value === "lastMonth") {
+    const before = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 2, 1));
+    return { from: before.toISOString().slice(0, 10), to: first };
+  }
+  const next = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 1));
+  return { from: first, to: next.toISOString().slice(0, 10) };
+}
+
+/** Which of two dates or times comes first, for a sort: empty ones last. */
+export function earlier(a: unknown, b: unknown): number {
+  const at = (v: unknown) => (v instanceof Date ? v.toISOString() : v ? String(v) : "\uffff");
+  return at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0;
+}
+
+/**
+ * The days a list mail reaches from the day its timer fires (docs/design/reports.md §2.2), as a
+ * range for inRange: that day, the next, or everything up to the end of a span, as a due list has it.
+ */
+export function withinRange(
+  day: string,
+  within: "today" | "tomorrow" | { amount: number; unit: "day" | "week" },
+): string {
+  const after = (days: number) =>
+    new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+  if (within === "today") return `${day}..${day}`;
+  if (within === "tomorrow") return `${after(1)}..${after(1)}`;
+  return `..${after(within.amount * (within.unit === "week" ? 7 : 1) - 1)}`;
 }

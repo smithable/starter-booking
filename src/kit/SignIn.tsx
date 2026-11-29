@@ -96,7 +96,13 @@ export function SignIn({
               )}
             </p>
             <div className="space-y-1">
-              <Label htmlFor="sign-in-code">{w.code}</Label>
+              <Label htmlFor="sign-in-code">
+                {w.code}
+                <span aria-hidden className="text-destructive">
+                  {" "}
+                  *
+                </span>
+              </Label>
               <Input
                 id="sign-in-code"
                 inputMode="numeric"
@@ -140,7 +146,13 @@ export function SignIn({
             }}
           >
             <div className="space-y-1">
-              <Label htmlFor="sign-in-email">{w.emailAddress}</Label>
+              <Label htmlFor="sign-in-email">
+                {w.emailAddress}
+                <span aria-hidden className="text-destructive">
+                  {" "}
+                  *
+                </span>
+              </Label>
               <Input
                 id="sign-in-email"
                 type="email"
@@ -182,7 +194,7 @@ export function SignIn({
       )}
       {devRoles && onDevRole && (
         <div className="space-y-2 border-t pt-4">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <p className="text-xs font-medium label-text text-muted-foreground">
             {demo ? w.tryItAs : w.developmentOnly}
           </p>
           {devRoles.map((role) => (

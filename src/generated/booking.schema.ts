@@ -3,7 +3,10 @@ import { createInsertSchema } from "drizzle-zod";
 import type { z } from "zod";
 import * as schema from "#/db/schema";
 
+/** What a booking may be given: a form's values and what the app fills (an action's set). */
+export const bookingSettable = createInsertSchema(schema.bookings).omit({ id: true, createdAt: true, updatedAt: true });
 /** What a booking's form sends, checked. */
-export const bookingSchema = createInsertSchema(schema.bookings).omit({ id: true, ownerId: true, createdAt: true, updatedAt: true });
+export const bookingSchema = bookingSettable;
 
+export type BookingSettable = z.output<typeof bookingSettable>;
 export type BookingValues = z.output<typeof bookingSchema>;

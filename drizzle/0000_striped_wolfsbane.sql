@@ -37,14 +37,14 @@ CREATE INDEX `audit_log_record` ON `audit_log` (`model`,`record_id`);--> stateme
 CREATE TABLE `bookings` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`session_id` integer NOT NULL,
-	`owner_id` text,
+	`attendee_id` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE restrict,
-	FOREIGN KEY (`owner_id`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE set null
+	FOREIGN KEY (`attendee_id`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE set null
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `bookings_ownerId_sessionId_unique` ON `bookings` (`owner_id`,`session_id`);--> statement-breakpoint
+CREATE UNIQUE INDEX `bookings_attendeeId_sessionId_unique` ON `bookings` (`attendee_id`,`session_id`);--> statement-breakpoint
 CREATE TABLE `class_types` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`name` text NOT NULL,
@@ -57,6 +57,7 @@ CREATE TABLE `class_types` (
 	FOREIGN KEY (`owner_id`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE set null
 );
 --> statement-breakpoint
+CREATE INDEX `class_types_owner_id_idx` ON `class_types` (`owner_id`);--> statement-breakpoint
 CREATE TABLE `instructors` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`name` text NOT NULL,
@@ -68,6 +69,7 @@ CREATE TABLE `instructors` (
 	FOREIGN KEY (`owner_id`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE set null
 );
 --> statement-breakpoint
+CREATE INDEX `instructors_owner_id_idx` ON `instructors` (`owner_id`);--> statement-breakpoint
 CREATE TABLE `messages` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`name` text NOT NULL,
@@ -79,12 +81,13 @@ CREATE TABLE `messages` (
 	FOREIGN KEY (`owner_id`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE set null
 );
 --> statement-breakpoint
+CREATE INDEX `messages_owner_id_idx` ON `messages` (`owner_id`);--> statement-breakpoint
 CREATE TABLE `outgoing_call` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`created_at` integer NOT NULL,
 	`entry` text NOT NULL,
-	`model` text NOT NULL,
-	`record_id` integer NOT NULL,
+	`model` text,
+	`record_id` integer,
 	`target` text NOT NULL,
 	`body` text NOT NULL,
 	`tries` integer DEFAULT 0 NOT NULL,
@@ -100,8 +103,8 @@ CREATE TABLE `outgoing_mail` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`created_at` integer NOT NULL,
 	`entry` text NOT NULL,
-	`model` text NOT NULL,
-	`record_id` integer NOT NULL,
+	`model` text,
+	`record_id` integer,
 	`to` text NOT NULL,
 	`subject` text NOT NULL,
 	`text` text NOT NULL,
@@ -133,6 +136,7 @@ CREATE TABLE `posts` (
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `posts_address_unique` ON `posts` (`address`);--> statement-breakpoint
+CREATE INDEX `posts_owner_id_idx` ON `posts` (`owner_id`);--> statement-breakpoint
 CREATE TABLE `session` (
 	`id` text PRIMARY KEY NOT NULL,
 	`expires_at` integer NOT NULL,
@@ -162,6 +166,20 @@ CREATE TABLE `sessions` (
 	FOREIGN KEY (`owner_id`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE set null
 );
 --> statement-breakpoint
+CREATE INDEX `sessions_owner_id_idx` ON `sessions` (`owner_id`);--> statement-breakpoint
+CREATE INDEX `sessions_class_type_id_idx` ON `sessions` (`class_type_id`);--> statement-breakpoint
+CREATE INDEX `sessions_instructor_id_idx` ON `sessions` (`instructor_id`);--> statement-breakpoint
+CREATE TABLE `timer_runs` (
+	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+	`timer` text NOT NULL,
+	`record` integer NOT NULL,
+	`due` text NOT NULL,
+	`ran_at` integer NOT NULL,
+	`outcome` text NOT NULL,
+	`tries` integer DEFAULT 0 NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `timer_runs_once` ON `timer_runs` (`timer`,`record`,`due`);--> statement-breakpoint
 CREATE TABLE `uploads` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`file` text NOT NULL,
@@ -169,6 +187,7 @@ CREATE TABLE `uploads` (
 	`field` text NOT NULL,
 	`uploader` text,
 	`receipt` text NOT NULL,
+	`attached` integer DEFAULT false NOT NULL,
 	`at` integer NOT NULL
 );
 --> statement-breakpoint
@@ -181,6 +200,8 @@ CREATE TABLE `user` (
 	`email_verified` integer DEFAULT false NOT NULL,
 	`image` text,
 	`role` text DEFAULT 'member' NOT NULL,
+	`timezone` text,
+	`clock` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL
 );

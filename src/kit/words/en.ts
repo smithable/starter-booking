@@ -5,29 +5,83 @@
 // same keys (`satisfies Words` keeps them complete). The maker's own texts (labels, titles,
 // help) are not here: they live in the content file.
 
+import { numberText } from "../formats";
+
 export const w = {
   accept: "Accept",
   addFiles: "Add files",
   addOne: (label: string) => `Add ${label}`,
+  afternoon: "Afternoon",
+  /** A 12-hour clock's halves of the day, after the time: "9:00 AM". */
+  am: "AM",
+  pm: "PM",
+  /** A chart's large numbers, short: "12K", "1.2M", "3B". */
+  thousandShort: "K",
+  millionShort: "M",
+  billionShort: "B",
+  /** Month and weekday names, as dates write them (formats.md §2); weekdays from Monday. */
+  months: [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+  ],
+  monthsShort: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+  weekdays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+  weekdaysShort: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+  agenda: "Agenda",
+  anyTime: "Any time",
+  days: "Days",
+  evening: "Evening",
+  morning: "Morning",
+  nothingInTheseDays: "Nothing in these days.",
+  timeOfDay: "Time of day",
   addYourName: "Add your name",
   admin: "Admin",
   aFirstCall: "A first call:",
   actAs: "Act as",
   actions: "Actions",
   active: "Active",
+  sampleUser: "Sample user",
   activeFilters: "Active filters",
   activity: "Activity",
+  // A dashboard's list of what is due and its latest changes (look-gap §4).
+  overdue: "Overdue",
+  previewOf: (list: string) => `A preview of ${list}`,
+  nothingDue: "Nothing is due.",
+  nothingYet: "Nothing has happened yet.",
   activityLead: "Who did what, and when. Kept 12 months; the client's details 90 days.",
   addPictures: "Add pictures",
   adding: "Adding…",
   address: "Address",
   ai: "AI",
+  // Said at the assistant's first interaction (legal-1.0 U6, the AI Act's Article 50).
+  aiNotice: (eu: boolean) =>
+    `AI assistant — answers may be wrong. Your question and relevant records you are allowed to access may be sent to an AI service${eu ? " and processed in the EU" : ""}. Do not include prohibited sensitive information.`,
+  aiWhich: "Which AI?",
+  aiSentTo: (to: string) => `Sent to ${to}.`,
+  aiWhat:
+    "What is sent: your question, this conversation, and the records the answer needs that you are allowed to read.",
+  aiIn: (provider: string, region: string) => `${provider} in ${region}`,
+  aiConfigured: "the AI service this app is set up with",
   aiGenerated: "AI-generated",
   aiMayBeWrong: "Answers may come from an AI and can be wrong. Check what matters.",
   all: "All",
   any: "Any",
   anything: "Anything",
   apiIsAt: "The API is at",
+  appearance: "Appearance",
+  appearanceDark: "Dark",
+  appearanceLight: "Light",
+  appearanceSystem: "System",
   approve: "Approve",
   approved: "Approved",
   areRequired: "are required.",
@@ -41,11 +95,35 @@ export const w = {
     `${count} ${noun} ${count === 1 ? "belongs" : "belong"} to ${name}.`,
   bookAPlace: "Book a place",
   booking: "Booking…",
+  bookingClosed: "Booking for this has closed.",
+  bookUntil: (when: string) => `Book until ${when}.`,
+  bookingClosedAt: (when: string) => `Booking closed at ${when}.`,
+  cancelUntil: (when: string) => `Cancel until ${when}.`,
+  cancellingClosedAt: (when: string) => `Cancelling closed at ${when}: contact us to change it.`,
   cancel: "Cancel",
   cancelBooking: "Cancel booking",
+  cancellingClosed: "It is too late to cancel this: contact us to change it.",
   cancelYourBooking: "Cancel your booking?",
   cannotBeUndone: "This cannot be undone.",
   changes: "changes",
+  chooseLengthFirst: "Choose what to book first.",
+  chooseTime: "Choose a time",
+  day: "Day",
+  findingTimes: "Looking for free times…",
+  noFreeTimes: "No free times this day.",
+  notFree: (times: string) =>
+    times
+      ? `That time is not free. Free that day: ${times}.`
+      : "That time is not free, and that day has no other.",
+  notInCalendar:
+    "This is not on the calendar shown, or you cannot see it. Close this and choose another.",
+  tooLateToCancel: "It is too late to cancel here: contact us to change it.",
+  editsWillBeLost: "What you entered on this form is not saved.",
+  fieldsToFix: (n: number) => (n === 1 ? "1 field to fix:" : `${n} fields to fix:`),
+  keepEditing: "Keep editing",
+  leaveWithout: "Leave without saving",
+  leaveWithoutSaving: "Leave without saving?",
+  trashKeepsIt: "It stays in the trash for 30 days, where it can be restored.",
   checkingPlaces: "Checking places…",
   chooseFile: "Choose a file",
   choosePicture: "Choose a picture",
@@ -95,6 +173,8 @@ export const w = {
   errorTitle: "Something went wrong",
   everyone: "Everyone",
   exportCsv: "Export CSV",
+  exportedSome: (shown: number, total: number) =>
+    `Exported ${numberText(shown)} of ${numberText(total)} matching records`,
   fieldsMarked: "Fields marked",
   fileKinds: "Choose a PDF, a document, a spreadsheet, a text or a picture.",
   fileNotAdded: "The file could not be added.",
@@ -108,6 +188,8 @@ export const w = {
   full: "Full",
   giveThemTo: "Give them to",
   history: "History",
+  changed: (when: string) => `Changed ${when}`,
+  changedBy: (when: string, who: string) => `Changed ${when} by ${who}`,
   if: "If",
   inspectorPlaceholder: "How many … are there? Show the … that …",
   inTrash: (at: string, by: string | null, until: string) =>
@@ -145,6 +227,8 @@ export const w = {
   more: "More",
   moreArticles: "More articles",
   moreBelow: "More below",
+  pauseFilm: "Pause the film",
+  playFilm: "Play the film",
   movedToTrash: (title: string) => `“${title}” is in the trash.`,
   moveToTrash: "Move to trash",
   // Deleting a record that others point to (docs/design/delete-together.md).
@@ -200,16 +284,22 @@ export const w = {
   no: "No",
   noActivityInPeriod: "No activity in this period.",
   nobodyLeaveEmpty: "Nobody (leave them empty)",
+  noAnswer: "I don't know that. Here is what I can answer about:",
   noModelToAsk: "The app's assistant has no model yet to answer this; ask whoever runs the app.",
   noPlacesLeft: "No places left.",
+  noValue: (label: string) =>
+    `${label} has no value to send, so nothing was changed and nothing was sent.`,
   nobodyYet: "Nobody yet. Invite the first person above.",
   notAllowed: "You are not allowed to do this.",
+  notAllowedTitle: "Not for your role",
   notDone: "Not done.",
   notFound: "Not found",
   notFoundNote: "This page or record does not exist, or you cannot see it.",
   notRun: "Not run: a change the person would confirm first.",
   nothing: "Nothing",
   nothingHereYet: "Nothing here yet.",
+  /** Signed in with no page of the app to open (the app's start page). */
+  noPageForYou: "There is no page here for your role yet. An administrator can change that.",
   nothingMatches: "Nothing has happened that matches.",
   nothingThisMonth: "Nothing this month yet.",
   nothingThisWeek: "Nothing this week yet.",
@@ -224,15 +314,38 @@ export const w = {
   person: "Person",
   phone: "Phone",
   pictureKinds: "Choose a picture (JPEG, PNG, WebP or HEIC).",
+  pictureOf: (n: number, of: number) => `Picture ${n} of ${of}`,
   pictureNotAdded: "The picture could not be added.",
   pictureNotRead: "The picture could not be read.",
   pictureRefused: "The picture was refused.",
   pictureTooLarge: "The picture is too large (at most 1 MB).",
+  pictureTooWide: (side: number) =>
+    `The picture is too large (at most ${side} pixels on its longest side).`,
   preview: "Preview",
   previous: "Previous",
   previousPicture: "Previous picture",
   privacy: "Privacy",
   proposedNote: "Shown to the person to confirm; nothing is changed yet.",
+  /**
+   * Ask's small talk (A 152): a greeting, thanks or "what can you do" answered by rule, with no
+   * model, and questions to try that lead back to the app's records.
+   */
+  chatGreeting: /^(?:hi|hello|hey|hiya|howdy|good (?:morning|afternoon|evening|day))$/,
+  chatThanks: /^(?:(?:many )?thanks|thank you|thx|ty|cheers)(?: (?:so|very) much| a lot)?$/,
+  chatHow: /^(?:how are you(?: doing| today)?|how's it going)$/,
+  chatWho: /^(?:who are you|what are you|what can you do|what do you do|help|what can i ask)$/,
+  chatBye: /^(?:bye|goodbye|see you|that's all|no thanks)$/,
+  chatOk: /^(?:ok|okay|cool|nice|great|good|perfect)$/,
+  chatHello: "Hello! Ask me about the records you can see here.",
+  chatWelcome: "You're welcome! Anything else you'd like to know?",
+  chatWell: "I'm well, thank you. What would you like to know?",
+  chatAbout:
+    "I answer questions about the records you may see here: how many there are, which ones, and what they add up to.",
+  chatGoodbye: "Bye for now.",
+  chatNext: "Good. What would you like to know next?",
+  tryAsking: "Try asking:",
+  howManyAre: (plural: string) => `How many ${plural} are there?`,
+  perField: (plural: string, field: string) => `${plural} per ${field}`,
   /** Ask's answer checks (ask-checks.md §3): a claim that a change was made, or that there is none. */
   doneWords:
     /\b(?:I(?:'ve| have)? (?:added|changed|renamed|updated|marked|created|deleted|removed|saved|moved)|(?:has|have) been (?:added|changed|renamed|updated|marked|created|deleted|removed|saved|moved))\b|^done\b/im,
@@ -240,7 +353,18 @@ export const w = {
     /\b(?:none|nothing|no such|not any|zero|there (?:are|is|were|was) no)\b|(?:^|[.!?]\s+)no \p{L}+(?: \p{L}+)?s\b|\bno \p{L}+(?: \p{L}+)? (?:found|matches|match)\b/imu,
   notConfirmed:
     "This answer could not be confirmed from the app's records: check it against the results below.",
-  readAloud: "Read aloud",
+  soundOn: "Sound on",
+  soundOff: "Sound off",
+  turnOnSound: "Turn on sound",
+  playSpeech: "Play or resume the answer",
+  pauseSpeech: "Pause the answer",
+  speechVoice: "Voice",
+  speechSpeed: "Speed",
+  speakingSpeed: "Speaking speed",
+  voiceSample: "Hello. This is my voice.",
+  stopSpeech: "Stop",
+  /** A record of any kind, where its own kind is not known (a refusal after an action). */
+  record: "Record",
   records: "Records",
   remove: "Remove",
   removeUser: "Remove user",
@@ -253,10 +377,17 @@ export const w = {
   results: "Results",
   revoke: "Revoke",
   role: "Role",
+  questionsUsedUp: "The assistant has answered all the questions it may for now.",
   rulesStillAnswer: "Questions the rules read are still answered.",
   saveChanges: "Save changes",
+  /** The question before saving a change that mails people (a session moved). */
+  saveTheChange: "Save the change?",
+  /** Who a change tells: one mail per record of the list, and how many ("each of its bookings (3)"). */
+  eachIsTold: (n: number, label: string) =>
+    `The change is mailed to each of its ${label.toLowerCase()} (${n}).`,
   saved: "Saved",
   saving: "Saving…",
+  summary: "Summary",
   search: "Search…",
   searchAction: "Search",
   selectAll: "Select all",
@@ -293,6 +424,19 @@ export const w = {
   thisUser: "this user",
   to: "To",
   today: "Today",
+  /** A date filter's relative values (Upcoming, Past, Today, This week, This month). */
+  upcoming: "Upcoming",
+  past: "Past",
+  thisWeek: "This week",
+  thisMonth: "This month",
+  nothingListed: "Nothing to list.",
+  listedSome: (shown: number, total: number) => `The first ${shown} of ${total}.`,
+  lastMonth: "Last month",
+  thisYear: "This year",
+  period: "Period",
+  /** The filters folded away when a list is first reached, and folding them again. */
+  moreFilters: "More filters",
+  fewerFilters: "Fewer filters",
   trashEmpty: "Nothing is in the trash.",
   trashLead: "Deleted records stay here for thirty days, then they are removed for good.",
   trashOf: (plural: string) => `${plural} in the trash`,
@@ -303,6 +447,7 @@ export const w = {
   useAnotherAddress: "Use another address",
   usingAKey: "Using a key",
   visitor: "visitor",
+  was: "was",
   week: "Week",
   what: "What",
   whatItIsFor: "What it is for",
@@ -313,9 +458,11 @@ export const w = {
   /** The activity log: a record that is gone, by its id. */
   aDeletedOne: (label: string, id: string) => `a deleted ${label.toLowerCase()} (#${id})`,
   aKey: (id: string) => `a key (#${id})`,
+  /** Who did it, in Activity: a timer of the app (timed-actions.md). */
+  byTimer: (name: string) => `the timer ${name}`,
   aRemovedUser: (id: string) => `a removed user (#${id})`,
   atLeastCharacters: (n: number) => `At least ${n} characters`,
-  atMostCharacters: (n: number) => `At most ${n.toLocaleString("en")} characters`,
+  atMostCharacters: (n: number) => `At most ${numberText(n)} characters`,
   /** The sign-in mail. */
   codeSubject: (app: string) => `Your code for ${app}`,
   codeText: (app: string, code: string) =>
@@ -340,12 +487,91 @@ export const w = {
   /** "New customer": the page and the button. */
   newOne: (label: string) => `New ${label}`,
   openApp: (app: string) => `Open ${app}`,
+  /** The site frame's link into the app's pages, for one who may open them. */
+  workspace: "Workspace",
   removeIt: (name: string) => `Remove ${name}`,
   welcomeTo: (app: string) => `Welcome to ${app}`,
   you: "(you)",
   youAreBooked: "You're booked",
   yourEmail: "Your email",
   yourName: "Your name",
+  yourTimeZone: "Your time zone",
+  yourClock: "Your clock",
+  asTheApp: "As the app",
+  clock12: "12-hour",
+  clock24: "24-hour",
+  noticesMore: (n: number) => `and ${n} more`,
+  noticeSoundOffer: "Play a sound for these?",
+  noticeSound: "A sound with each notice",
+  smsNotWhole:
+    "The number is not in the international form: + and the country's code, then the number.",
+  smsNoProvider: (name: string) =>
+    `SMS_PROVIDER names ${name}, which this app cannot send through (46elks).`,
+  smsNoSettings: "SMS_KEY, SMS_SECRET and SMS_FROM are needed beside SMS_PROVIDER.",
+  smsRefused: (status: number) => `The text provider answered ${status}.`,
+  smsTurnedOff: "Turned off before it was sent.",
+  smsOverLimit: "Over the day's limit of texts: Send again works tomorrow.",
+  smsUnknown: "The text provider did not answer: it may have sent it. Not tried again by itself.",
+  smsCode: (code: string) => `Your code: ${code}. It confirms this number for the app's texts.`,
+  smsCodesLimit: "Three codes a day, one a minute: try again later.",
+  smsCodeGone: "The code has run out. Ask for a new one.",
+  smsNoSuch: "No such text.",
+  smsConfirmFirst: "Confirm your number first.",
+  smsTitle: "Texts to your phone",
+  smsHelp: "Each text is about your work in the app. Your number is used for nothing else.",
+  smsPhone: "Your mobile number",
+  smsSendCode: "Text me a code",
+  smsCodeSent: "A code is on its way. Type it here.",
+  smsCodeLabel: "The code",
+  smsConfirm: "Confirm",
+  smsWrongCode: "That is not the code.",
+  smsRemove: "Remove my number",
+  notifications: "Notifications",
+  notificationsHelp: "In this browser, also when the app is closed. Turn on each you want.",
+  pushUnavailable: "This browser cannot take notifications from this app.",
+  pushRefused: "The browser did not allow notifications. Allow them in its settings for this site.",
+  importIt: "Import",
+  importTitle: (plural: string) => `Import ${plural.toLowerCase()} from a file`,
+  importFile: "A CSV file",
+  importHint:
+    "A CSV file with the columns' names on its first line. A spreadsheet saves one: Save as, then CSV.",
+  importColumns: "Columns:",
+  importMail: {
+    held: "Mail from this app is held: nobody is mailed, the addresses in this file included.",
+    testers:
+      "This app is set to mail its testers only: the mail server it sends through is to hold back the other addresses in this file.",
+    all: "This app may mail the addresses in its records, the ones in this file too.",
+  },
+  importIgnored: (columns: string) => `Left out (no field of that name): ${columns}.`,
+  importWillAdd: (n: number) =>
+    n === 1 ? "1 record will be added." : `${n} records will be added.`,
+  importAdded: (n: number) => (n === 1 ? "1 record was added." : `${n} records were added.`),
+  importRefusedRows: (n: number) => (n === 1 ? "1 problem:" : `${n} problems:`),
+  importRefusals: "Problems",
+  importLine: (line: number, column?: string) =>
+    line === 0 ? "The file:" : `Line ${line}${column ? `, ${column}` : ""}:`,
+  importMore: (n: number) => `and ${n} more`,
+  importGo: (n: number) => (n === 1 ? "Import 1 record" : `Import ${n} records`),
+  importUndo: "Undo the import",
+  importUndone: (n: number, kept: string[]) =>
+    `${n === 1 ? "1 record was taken back" : `${n} records were taken back`}.${kept.length ? ` Changed since, so kept: ${kept.join(", ")}.` : ""}`,
+  importCannotFill: (label: string) => `"${label}" cannot be filled from a file.`,
+  importTwoColumns: (label: string) => `Two columns fill "${label}".`,
+  importNoColumn: (label: string) => `No column fills "${label}", which every record needs.`,
+  importTooMany: (n: number, max: number) =>
+    `The file has ${n} records; at most ${max} go in one import.`,
+  importNotOneOf: (choices: string) => `Not one of: ${choices}.`,
+  importSeveral: (title: string) => `Several records are named "${title}".`,
+  importNoSuch: (title: string) => `No record named "${title}".`,
+  importNotYesNo: "Not yes or no.",
+  importNotDate: "Not a date.",
+  importNotNumber: "Not a number.",
+  importRowFailed: "This row could not be added.",
+  importUndoGone: "There is no such import.",
+  importListTooLong: (max: number) => `At most ${max} records in one list.`,
+  importUndoneAlready: "This import was taken back already.",
+  importListEmpty: "An empty list adds nothing: give one record, or a list of them.",
+  importUndoLate: "An import can be taken back for a day; this one is older.",
   yourNameHelp: "The name others see in this app.",
   /** A unique field's value taken. */
   alreadyHas: (label: string, field: string) =>
@@ -361,6 +587,27 @@ export const w = {
     `${total} found${first.length ? `: ${first.join(", ")}` : ""}.`,
   /** A range filter with no end. */
   fromValue: (from: string) => `from ${from}`,
+  askedFind: (plural: string, conditions: string[], sort: string, shown: number, total?: number) =>
+    `${plural}${conditions.length ? ` where ${conditions.join(", ")}` : ""}${sort ? `, ${sort}` : ""} · ${total === undefined || total === shown ? shown : `${shown} of ${total}`}`,
+  askedMeasure: (
+    how: string,
+    field: string | undefined,
+    plural: string,
+    conditions: string[],
+    by?: string,
+  ) =>
+    `${{ count: "Count of", sum: "Sum of", average: "Average", min: "Smallest", max: "Largest" }[how] ?? how}${field ? ` ${field} over` : ""} ${plural.toLowerCase()}${conditions.length ? ` where ${conditions.join(", ")}` : ""}${by ? `, per ${by}` : ""}`,
+  askedRead: (label: string, id: string) => `${label} ${id}`,
+  fieldIs: (label: string, value: string) => `${label} is ${value}`,
+  fromTo: (from?: string, to?: string) =>
+    from && to ? `from ${from} to ${to}` : from ? `from ${from}` : `to ${to}`,
+  orList: (values: string[]) => values.join(" or "),
+  over: (n: string) => `over ${n}`,
+  sortedBy: (label: string, largestFirst: boolean) =>
+    largestFirst ? `largest ${label} first` : `by ${label}`,
+  under: (n: string) => `under ${n}`,
+  withWords: (search: string) => `with "${search}"`,
+  yoursOnly: "yours",
   inAll: (total: number) => `${total} in all`,
   invitationKept: (address: string) =>
     `Invitation to ${address} written to the preview's outbox, not sent: the preview sends no mail. Studio's Outbox shows it.`,
@@ -389,6 +636,8 @@ export const w = {
   // A field's rules on the record (record-rules.md): a lock, a requirement while a condition holds.
   cannotChangeNow: (label: string) => `${label} cannot be changed now.`,
   requiredNow: (label: string) => `${label} is required now.`,
+  notThere: (label: string) => `${label}: there is no such record. Give the id of one that exists.`,
+  someNotThere: "A record it refers to does not exist. Give the ids of ones that do.",
   removePicture: (n: number) => `Remove picture ${n}`,
   removeWho: (name: string) => `Remove ${name}?`,
   revokeKey: (name: string) => `Revoke "${name}"? Programs using it stop working at once.`,
@@ -426,6 +675,7 @@ export const w = {
   options: "Options",
   pictureDescription: "Description (for those who cannot see it)",
   question: "Question",
+  questions: "questions",
   trashedVerb: "moved to the trash",
   asRole: (role: string) => `as ${role}`,
   contactThe: (who: string) => `Contact the ${who}`,
@@ -462,6 +712,33 @@ export const w = {
   legalAccount: (providers: string[]) =>
     `When you sign in, the app keeps your name, your email address and your role, and sets a cookie that keeps you signed in.${providers.length ? ` You sign in with ${providers.join(" or ")}.` : ""}`,
   legalInvitedOnly: "Only people who are invited can sign in.",
+  legalGoogle:
+    "Signing in with Google takes you to Google, which tells the app your name and email address.",
+  legalAssistantTitle: "The assistant",
+  legalAssistant: (who: "visitors" | "members" | string[], changes: boolean) =>
+    `The app has an assistant, Ask, for ${who === "visitors" ? "everyone" : who === "members" ? "everyone who signs in" : who.join(", ")}. It answers from the records the person asking may read${changes ? ", and may propose changes, which are made only once that person confirms them" : ""}. The questions of people who sign in, with the records needed to answer them, may go to an AI model the app's owner chose.${who === "visitors" ? " Visitors' questions are answered by the app's own rules, without a model." : ""}`,
+  legalNoModelNow:
+    "As the app is set up now, no AI model is used: questions are answered from the records by the app's own rules.",
+  legalModelNow: (provider: string, region?: string) =>
+    `As the app is set up now, the AI model is ${provider}'s${region ? `, in ${region}` : ""}.`,
+  legalSmsNow: (provider: string) => `As the app is set up now, the SMS provider is ${provider}.`,
+  legalFormsTitle: "What visitors are asked for",
+  legalFormsIntro: "Forms anyone can fill in ask for:",
+  legalIncomingTitle: "What comes in",
+  legalMailInto: (entries: { into: string; sender: boolean }[]) =>
+    `Mail sent to the app's address becomes ${entries.map((e) => `${e.into}${e.sender ? ", with the sender's address" : ""}`).join("; ")} in the app, holding what the mail says.`,
+  legalCalls: (calls: { name: string; into?: string }[]) =>
+    `Services the app's owner set up send it information: ${calls.map((c) => (c.into ? `${c.name}, which becomes ${c.into}` : `${c.name}, handled by the owner's own code`)).join("; ")}.`,
+  legalServicesTitle: "Other services",
+  legalServices: (services: { name: string; about?: string }[]) =>
+    `The app sends information to services its owner set up: ${services.map((s) => (s.about ? `${s.name}, about ${s.about}` : s.name)).join("; ")}.`,
+  legalKeeps: (text: string) => `How long they are kept: ${text}`,
+  legalKeptUntil: "They are kept until the owner removes them or you ask for their removal.",
+  legalOwnServices: "The app's owner also uses:",
+  legalCustomTitle: "The owner's own functions",
+  legalReviewed: (on: string) => `The operator reviewed this description of the app on ${on}.`,
+  legalCustom: (actions: string[], described: boolean) =>
+    `The app also runs functions written for it by its owner${actions.length ? ` (${actions.join(", ")})` : ""}. ${described ? "The owner describes them below." : "This page does not describe what they do."}`,
   legalRecordsTitle: "Information in records",
   legalRecordsIntro:
     "Besides accounts, the app keeps these kinds of records with personal details:",
@@ -482,6 +759,15 @@ export const w = {
     `Visits are counted with ${provider}, which sets no cookie and keeps no personal data.`,
   legalAnalyticsConsent: (provider: string) =>
     `Visits are counted with ${provider} only after you accept it in the cookie bar. You can change your choice under Cookie settings at the bottom of the page.`,
+  legalPayTitle: "Payments",
+  legalPay: (labels: string[], provider?: string) =>
+    `Payments for ${labels.join(", ")} are made on ${provider ? `${provider}'s own page` : "the payment provider's own page, which the app's owner chose"}; the provider has its own privacy terms. The app keeps the amount, whether it was paid or refunded, and the provider's reference for it, never your card or bank details.`,
+  legalSmsTitle: "Texts to your phone",
+  legalSms: (labels: string[]) =>
+    `If you give your mobile number under your name, confirm it with the code texted to it and turn texts on, the app texts you about new ${labels.join(", ")}. A number you give with a record of your own may get a text about that record, sent when someone working in the app acts on it. The texts go through the SMS provider the app's owner chose. Your number is used for nothing else; removing it under your name ends the texts.`,
+  legalPushTitle: "Notifications in your browser",
+  legalPush: (labels: string[]) =>
+    `If you turn notifications on under your name, the app tells your browser of new ${labels.join(", ")} it may show you. The title and a link go, encrypted, through your browser's own push service (Google's, Apple's, Mozilla's or Microsoft's), which cannot read them. Turning them off, or signing out in that browser, ends them.`,
   legalMailTitle: "Mail",
   legalMailSignIn: "The app sends mail for signing in and for invitations.",
   legalMailEvents: (labels: string[]) =>
@@ -511,7 +797,336 @@ export const w = {
   orderClosed: (opens?: string) => (opens ? `Closed, opens ${opens}` : "Closed"),
   orderSoldOut: (label: string) => `Sold out: ${label}`,
   orderEmpty: "Nothing chosen yet.",
+  /** Payments (payments.md §3.4, §4.2). */
+  payAmount: (amount: string) => `Pay ${amount}`,
+  paymentPaid: (amount: string) => `Paid ${amount}. Thank you!`,
+  paymentWaiting: "Waiting for the payment to be confirmed",
+  paymentReceiptLater: "The payment provider's receipt will tell you when it is done.",
+  paymentHeldUntil: (time: string) => `Your place is held until ${time}.`,
+  paymentRefunded: "The payment was refunded.",
+  paymentNotMade: "The payment was not made, and nothing was charged.",
+  paymentFake: "Test payment: no money moves",
+  paymentApprove: "Approve",
+  paymentDecline: "Decline",
+  paymentUnavailable: "Payment is not possible right now. Please try again.",
+  paymentGone: "This payment is no longer open.",
+  /** The page a pay link opens (payments.md §4.1). */
+  payLinkEnded: "This link no longer works. Ask the sender for a new one.",
+  payLinkViews: "views of a payment link",
+  refundRefused:
+    "The payment provider refused the refund. Try again later, or refund at the provider.",
+  refundPending: "The payment provider has not answered yet. The refund is asked again by itself.",
+  payments: "Payments",
+  allPayments: "All payments",
+  refund: "Refund",
+  refundAsk: (amount: string) => `Refund ${amount} to the payer?`,
+  paymentStatus: (status: string) =>
+    (
+      ({
+        pending: "Waiting",
+        paid: "Paid",
+        failed: "Not paid",
+        refunding: "Being refunded",
+        refunded: "Refunded",
+      }) as Record<string, string>
+    )[status] ?? status,
+  paymentUnmatched:
+    "The payment came, but not as asked, so nothing was ordered. It will be refunded.",
+  /** A chart's bar for a quarter: "Q3 2026". */
+  quarterOf: (quarter: number, year: string) => `Q${quarter} ${year}`,
+  /** A list's totals row (intents.md §5): "Total of 12". */
+  totalsRow: (count: number) => `Total of ${count}`,
   orderTotal: "Total",
+  /** Merging two records (docs/design/intents.md §3). */
+  mergeInto: "Merge into…",
+  mergeIntoWhich: (label: string) => `Which ${label.toLowerCase()} does this one merge into?`,
+  mergeChoose: "Choose one",
+  mergeKeeps: "Keep",
+  mergeDecide: "They differ here: choose what stays",
+  mergeSum: "Added up",
+  mergeJoin: "All of them, one after the other",
+  mergeSame: "Choose two different records to merge.",
+  mergeTooMany: (most: number) => `Choose at most ${most} records to merge at once.`,
+  mergeBothHave: (label: string) =>
+    `More than one of them has its own ${label.toLowerCase()}, and there can be only one: keep one first.`,
+  mergeMayNotChange: (plural: string) =>
+    `Some ${plural.toLowerCase()} that refer to it are not yours to change, so nothing was merged.`,
+  /** "Arctic Outdoor Co keeps its values; 3 orders move to it, and Arctic Outdoor goes to the trash." */
+  mergeSentence: (
+    kept: string,
+    moves: string[],
+    others: string[],
+    goes: "trash" | "gone" | "stays" | "some",
+    taken: string[],
+  ) => {
+    const list = (items: string[]) =>
+      items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+    const other = list(others);
+    const one = others.length === 1;
+    const values = taken.length
+      ? `${kept} keeps its values and takes ${list(taken.map((t) => t.toLowerCase()))} from ${other}`
+      : `${kept} keeps its values`;
+    const moved = moves.length ? `; ${list(moves)} move to it` : "";
+    const fate =
+      goes === "trash"
+        ? `${other} ${one ? "goes" : "go"} to the trash`
+        : goes === "gone"
+          ? `${other} ${one ? "is" : "are"} deleted for good`
+          : goes === "some"
+            ? `those of ${other} you may delete go to the trash, the rest stay`
+            : `${other} ${one ? "stays, since you may not delete it" : "stay, since you may not delete them"}`;
+    return `${values}${moved}, and ${fate}.`;
+  },
+  /** A combine's form: "A new customer is made from A, B and C, which stay as they are." */
+  combineSentence: (from: string[], label: string, emptied: string[], removed: boolean) => {
+    const list = (items: string[]) =>
+      items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+    const made = `A new ${label.toLowerCase()} is made from ${list(from)}, which ${removed ? "go to the trash" : "stay as they are"}.`;
+    return emptied.length
+      ? `${made} Its ${list(emptied.map((e) => e.toLowerCase()))} ${emptied.length === 1 ? "is" : "are"} left empty, since that stays with theirs.`
+      : made;
+  },
+  combineRemove:
+    "Put them in the trash: they are the same apart from what is added up, and nothing refers to them",
+  combineNotRemovable:
+    "They can go to the trash only when they are the same apart from what is added up, nothing refers to them, and you may delete them.",
+  /** "Combined A, B and C into a new customer; they stay as they were." */
+  combined: (from: string[], label: string, removed: boolean) => {
+    const list = (items: string[]) =>
+      items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+    return `Combined ${list(from)} into a new ${label.toLowerCase()}; they ${removed ? "went to the trash" : "stay as they were"}.`;
+  },
+  /** Splitting a record (docs/design/intents.md §4). */
+  splitIt: "Split…",
+  splitWhich: (plural: string) => `Which ${plural.toLowerCase()} go to the new record?`,
+  splitPickOne: (label: string) => `Pick at least one ${label.toLowerCase()} to move.`,
+  splitLeaveOne: (label: string) => `Leave at least one ${label.toLowerCase()} where it is.`,
+  splitMayNotChange: (plural: string) =>
+    `Some of the ${plural.toLowerCase()} picked are not yours to change, so nothing was split.`,
+  splitOriginalGone: "The record this was split from is gone, so there is nothing to undo into.",
+  splitNotSplit: "This record was not made by a split.",
+  splitDone: (from: string) => `Split off from ${from}.`,
+  splitStayed: (n: number) =>
+    `${n} ${n === 1 ? "record was" : "records were"} moved elsewhere since and stay there.`,
+  mergedIntoTitle: (title: string) => `merged into “${title}”`,
+  mergeKeepIs: (which: "oldest" | "newest", title: string) =>
+    `With this merge the ${which} of the two stays: ${title}.`,
+  mergeChoiceMissing: (field: string) => `${field} differs among them: say whose stays.`,
+  mergeDone: (other: string, kept: string) => `${other} was merged into ${kept}.`,
+  mergeStayed: (n: number) =>
+    `${n} ${n === 1 ? "thing was" : "things were"} changed since the merge, or ${n === 1 ? "is" : "are"} not yours to change, and stay as ${n === 1 ? "it is" : "they are"}.`,
+  /** The app card (kit AppCard, docs/design/app-card.md), for the administrators. */
+  /** The question before an action that asks first (record-documents.md §6), unless the content file gives one. */
+  asksFirst: {
+    question: (label: string, title?: string) => (title ? `${label} "${title}"?` : `${label}?`),
+    noRecipient:
+      "Its message would reach nobody: this record has no address to send it to. Add one first.",
+    close: "Close",
+  },
+  /** A record as a document (record-documents.md §4.2): the words the maker did not give. */
+  document: {
+    print: "Print or save as PDF",
+    open: "Print",
+    from: "From",
+    to: "To",
+    refused: "You may not read all of this document, so it cannot be printed.",
+    missing: (label: string) => `${label} has no value yet, so the document cannot be printed.`,
+    settings: "Fill in your business details first",
+    sendRefused: "You may not read all of this document, so it cannot be sent.",
+    sendSettings: "Fill in your business details before sending the document.",
+    views: "views of a sent document",
+    sent: "Sent",
+    sentAt: (when: string) => `Sent ${when}`,
+    linkOpen: "link open",
+    linkEnded: "link ended",
+    withdraw: "Withdraw links",
+    withdrawAsk:
+      "End every link to this document? Whoever has one will no longer be able to open it.",
+  },
+  card: {
+    list: (items: string[], or = false) =>
+      items.length < 2
+        ? (items[0] ?? "")
+        : `${items.slice(0, -1).join(", ")} ${or ? "or" : "and"} ${items[items.length - 1]}`,
+    quoted: (text: string) => `“${text}”`,
+    makersWords: (quoted: string) => `${quoted} (the maker's words)`,
+    inLanguages: (languages: string) => `In ${languages}.`,
+    appRules: (rules: string) => `Its rules, in the maker's words: ${rules}`,
+    version: (hash: string, engine?: string) =>
+      `Version ${hash}${engine ? `, by version ${engine} of its generator` : ""}.`,
+    written: "Written from the app's definition by fixed rules. Not edited by hand.",
+    doesTitle: "What it does",
+    kinds: {
+      string: "text",
+      text: "long text",
+      markdown: "formatted text",
+      int: "a whole number",
+      decimal: "a number",
+      money: "an amount",
+      bool: "yes or no",
+      date: "a date",
+      datetime: "a date and time",
+      email: "an email address",
+      phone: "a phone number",
+      url: "a web address",
+      picture: "a picture",
+      pictures: "pictures",
+      file: "a document",
+      files: "documents",
+    },
+    choiceOf: (choices: string) => `a choice of ${choices}`,
+    referenceTo: (model: string) => `a reference to ${model}`,
+    listOf: (model: string) => `a list of ${model}`,
+    computed: "computed",
+    required: "required",
+    unique: (scope: "owner" | "app") =>
+      `unique ${scope === "owner" ? "per owner" : "in the whole app"}`,
+    byRules: (rules: string) => `by the rules ${rules}`,
+    uniqueTogether: (fields: string, scope: "owner" | "app") =>
+      `${fields} unique together ${scope === "owner" ? "per owner" : "in the whole app"}`,
+    belongs: (field: string) => `Each belongs to its ${field}.`,
+    trash: "Deleted ones go to a trash first.",
+    rules: (rules: string) => `Rules, in the maker's words: ${rules}`,
+    pageKinds: {
+      crud: "a list",
+      landing: "a landing page",
+      sections: "a page of parts",
+      dashboard: "a dashboard",
+      settings: "settings",
+      onboarding: "a first-time setup",
+      users: "the users page",
+      data: "a data page",
+      review: "a review page",
+      calendar: "a calendar",
+      calculator: "a calculator",
+      articles: "articles",
+      custom: "a custom page",
+      legal: "the privacy page",
+      order: "an order page",
+    },
+    ofModel: (model: string) => ` of ${model}`,
+    at: (route: string) => `at ${route}`,
+    pages: (pages: string) => `Pages: ${pages}.`,
+    customAction: (label: string) => `${label}: custom code, described below.`,
+    copies: (one: string) => `copies ${/^[aeiou]/i.test(one) ? "an" : "a"} ${one}`,
+    merges: (many: string) => `merges ${many}`,
+    splits: (one: string) => `splits ${/^[aeiou]/i.test(one) ? "an" : "a"} ${one}`,
+    changes: (one: string, sets?: string) =>
+      `changes ${/^[aeiou]/i.test(one) ? "an" : "a"} ${one}${sets ? `, setting ${sets}` : ""}`,
+    adding: (many: string) => `, adding ${many}`,
+    onlyWhile: (when: string) => `; only while ${when}`,
+    peopleTitle: "What it stores about people",
+    byCode: "a code sent by mail",
+    signIn: (ways: string, invitedOnly: boolean, domains: string) =>
+      `People sign in with ${ways}. ${invitedOnly ? "Only invited people and the administrators may sign in." : "Anyone may make an account."}${domains ? ` Only addresses at ${domains}.` : ""} The app stores each account's address, name and role.`,
+    readAnyone: "anyone, signed in or not",
+    readSignedIn: "everyone who signs in",
+    eachOwner: "each record's owner",
+    noOne: "no one",
+    holds: (model: string, fields: string, readers: string, visitorsWhere?: string) =>
+      `${model} hold ${fields}; read by ${readers}${visitorsWhere ? `, and by visitors where ${visitorsWhere}` : ""}.`,
+    uploads: (models: string) => `Pictures or documents are stored with ${models}.`,
+    auditLog:
+      "Every change is written to an audit log in the app's database (who, when, which fields, never their values); addresses and browsers on it are blanked after 90 days, and its lines removed after 12 months. Each request's access line goes to the server's output, kept as long as whoever runs the app keeps it.",
+    sensitiveKinds: {
+      "card-data": "a payment card's number, security code or expiry",
+      "secret-field": "a password, a key or a token",
+      "identity-number": "a national identity or passport number",
+      "special-category-data": "health data or another specially protected kind of personal data",
+    },
+    sensitive: (field: string, kind: string) =>
+      `The field ${field} has a name that looks like ${kind}.`,
+    accessTitle: "Who may see or change what",
+    visitors: "Visitors",
+    read: "read",
+    add: "add",
+    change: "change",
+    delete: "delete",
+    own: "own",
+    where: (condition: string) => `where ${condition}`,
+    orJoin: ", or ",
+    none: "none",
+    ownOnly: "own only",
+    whileWhen: (condition: string) => `while ${condition}`,
+    opens: (pages: string) => `open ${pages}`,
+    opensNone: "open no page",
+    runs: (actions: string) => `run ${actions}`,
+    approves: (models: string) => `approve the files of ${models}`,
+    oneRole: "A person has one role.",
+    api: (models: string, actions: string, assistantsDelete?: boolean) =>
+      `The API offers ${models || "no records"}${actions ? ` and the actions ${actions}` : ""}; a key does what its role may.${assistantsDelete === undefined ? "" : ` Assistants connect at /mcp with a key, and ${assistantsDelete ? "may delete what the key's role may" : "never delete"}.`}`,
+    customRunsAs:
+      "Custom code runs with the access of the person who starts it; what it does is described below by its declarations only.",
+    outsideTitle: "What it talks to outside the app",
+    mailCodes: "Mail: sign-in codes.",
+    mail: (text: string) => `Mail: ${text}`,
+    call: (to: string, text: string) => `A call to ${to}: ${text}`,
+    sms: (text: string) =>
+      `A text: ${text}. The title line goes through the SMS provider the owner sets (SMS_PROVIDER), to people who confirmed their number and turned it on, or to a number on the record when someone working in the app acts on it.`,
+    push: (text: string) =>
+      `A browser push: ${text}. The title line and the link go, encrypted, through the browser's own push service (Google's, Apple's, Mozilla's or Microsoft's), to those who turned it on.`,
+    callsIn: (text: string) => `Calls in: ${text}`,
+    payments: (on: string) =>
+      `Payments for ${on}: made on the payment provider's page (the one the owner sets, PAYMENTS_SECRET_KEY), recorded by its signed word. The app keeps the amount, the state and the provider's reference, never card or bank details.`,
+    sentNone: "The text alone goes.",
+    sentAll: "The fields its record page shows go.",
+    sentFields: (fields: string) => `Fields that go: ${fields}.`,
+    apiTalks: "The API, for programs with a key.",
+    analytics: (provider: string, cookies: boolean) =>
+      `Analytics: ${provider}, ${cookies ? "with cookies, after the visitor agrees in the consent bar" : "without cookies"}.`,
+    anyone: "anyone",
+    ask: (whom: string, may: "read" | "change") =>
+      `Ask, the assistant in the app, is on for ${whom}, ${may === "change" ? "reading and changing what they may" : "reading only"}. Its model is the one whoever runs the app sets; this card cannot say where that model runs.`,
+    policy: (policy: "local-only" | "eu-only" | "best-available" | "custom") =>
+      `The models that help build the app: ${
+        policy === "local-only"
+          ? "only models on the maker's own machine"
+          : policy === "eu-only"
+            ? "only models hosted in the EU"
+            : policy === "custom"
+              ? "only the providers the context file allows"
+              : "the best model configured, wherever it runs"
+      }.`,
+    customMayCall: "Custom code and plugins may call services this card cannot see.",
+    builtTitle: "What is generated and what is custom",
+    builtWith: (adapter?: string, database?: string) =>
+      adapter
+        ? `Built with ${adapter}${database ? ` on ${database}` : ""} (the context file).`
+        : "Built with the stack of the generator that writes it; the context file names none.",
+    rewritten: "Generated and kit code is rewritten on each change.",
+    customContract: (
+      label: string,
+      touches: { reads: string[]; writes: string[] } | undefined,
+      examples: number,
+    ) =>
+      `Custom action ${label}: ${
+        touches
+          ? `a contract the type check holds it to (read ${touches.reads.join(", ") || "nothing"}, write ${touches.writes.join(", ") || "nothing"}), not a proof of what it does`
+          : "no contract, so it may reach anything the person running it may"
+      }; ${examples ? `${examples === 1 ? "one example tests" : `${examples} examples test`} it` : "no example tests it"}.`,
+    customPage: (page: string, component: string) => `Custom page ${page} (${component}).`,
+    customSection: (section: string, page: string, component: string) =>
+      `Custom section ${section} on ${page} (${component}).`,
+    customQuery: (name: string, returns: string) => `Custom query ${name}, choosing ${returns}.`,
+    customIncoming: (name: string) => `Custom code handles the call ${name}.`,
+    plugins: (plugins: string) => `Plugins: ${plugins}.`,
+    dutiesTitle: "What the person running it is responsible for",
+    dutyMail: "The mail server's settings, since the app sends mail.",
+    dutySecret: (name: string) => `The secret of the incoming ${name}.`,
+    dutyCall: (target: string) => `The address and secret of ${target}.`,
+    dutyAssistant: "The assistant's model settings.",
+    dutyKeys: "The API keys, made and revoked by an administrator.",
+    dutyPrivacy: (hosting?: string) =>
+      `The operator's details on the privacy page${hosting ? `, which says of the hosting, in the operator's words: “${hosting}”` : ""}.`,
+    noPrivacy: "The app has no privacy page while it stores people's details.",
+    dutyBackups: (uploads: boolean) =>
+      `Backups of the database${uploads ? " and the uploads" : ""}.`,
+    dutyCustom:
+      "The correctness of custom code, which is type-checked and run against its examples but has no rules written for it.",
+    notTitle: "What this card is not",
+    not: "This card describes how the app is defined. It is not a security review or legal advice.",
+    link: "The app card",
+  },
 };
 
 export type Words = typeof w;

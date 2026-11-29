@@ -1,7 +1,8 @@
 // Smithable app kit: a searchable choice of a related record (the WAI-ARIA combobox pattern).
-// Type to filter, arrow keys to move, Enter to choose, Escape to close.
+// Type to filter, arrow keys to move, Enter to choose, Escape to close. With `search`, the choices
+// are found on the server as the person types (too many records to list, A 208).
 import { ChevronDown, X } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { fieldClassName } from "#/components/ui/input";
 import { cn } from "#/lib/utils";
 import { w } from "./words";
@@ -10,11 +11,14 @@ interface ComboboxProps {
   id: string;
   /** The chosen record's id as text, or "" for none. */
   value: string;
-  options: { value: string | number; label: string }[];
+  /** A choice's detail is a line under its name, and is searched too (record-names.md §3). */
+  options: { value: string | number; label: string; detail?: string }[];
   required: boolean;
   invalid: boolean;
   describedBy?: string;
   onChange: (value: string) => void;
+  /** Finds the choices whose name has the text; `options` then holds only the chosen one. */
+  search?: (text: string) => Promise<{ value: string | number; label: string }[]>;
 }
 
 export function Combobox({
@@ -25,16 +29,54 @@ export function Combobox({
   invalid,
   describedBy,
   onChange,
+  search,
 }: ComboboxProps) {
   const list = useId();
-  const labelOf = (v: string) => options.find((o) => String(o.value) === v)?.label ?? "";
+  // The last answer and the text it answers.
+  const [found, setFound] = useState<{ query: string; rows: ComboboxProps["options"] } | null>(
+    null,
+  );
+  const labelOf = (v: string) =>
+    [...options, ...(found?.rows ?? [])].find((o) => String(o.value) === v)?.label ?? "";
   const [text, setText] = useState(() => labelOf(value));
+  // A choice made from outside (a time picker choosing who) shows as if it were typed here.
+  const [seen, setSeen] = useState(value);
+  if (value !== seen) {
+    setSeen(value);
+    setText(labelOf(value));
+  }
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const typed = text !== labelOf(value);
-  const shown = typed
-    ? options.filter((o) => o.label.toLowerCase().includes(text.trim().toLowerCase()))
-    : options;
+  const query = typed ? text.trim() : "";
+  // Asked once typing pauses; an answer to an older text is dropped. The page may hand a new
+  // function on every render, so the latest is kept aside rather than asked again for it.
+  const searching = useRef(search);
+  searching.current = search;
+  const searches = !!search;
+  useEffect(() => {
+    if (!searches || !open) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      const answer = (rows: ComboboxProps["options"]) => {
+        if (!current) return;
+        setFound({ query, rows });
+        setActive(0);
+      };
+      searching.current?.(query).then(answer, () => answer([]));
+    }, 250);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [searches, open, query]);
+  const shown = search
+    ? (found?.rows ?? [])
+    : typed
+      ? options.filter((o) =>
+          `${o.label} ${o.detail ?? ""}`.toLowerCase().includes(text.trim().toLowerCase()),
+        )
+      : options;
 
   const choose = (v: string) => {
     onChange(v);
@@ -125,12 +167,19 @@ export function Combobox({
                 }}
               >
                 {option.label}
+                {option.detail && (
+                  <span className="block text-xs font-normal text-muted-foreground">
+                    {option.detail}
+                  </span>
+                )}
               </div>
             ))}
           </div>
-          {shown.length === 0 && (
+          {shown.length === 0 && (!search || found?.query === query) && (
             <p className="px-3 py-2 text-sm text-muted-foreground">
-              {options.length ? w.nothingMatchesText(text.trim()) : w.nothingToChooseYet}
+              {options.length || (search && query)
+                ? w.nothingMatchesText(text.trim())
+                : w.nothingToChooseYet}
             </p>
           )}
         </div>

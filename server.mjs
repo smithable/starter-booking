@@ -2,6 +2,9 @@
 // built files and the app, and gives every response the security headers and a cache rule (the
 // hashed build files kept a year, pages never); pages also get a Content Security Policy from
 // the root route (src/kit/security.ts).
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import { isIPv4, isIPv6 } from "node:net";
 import { serve } from "srvx";
 import { staticMiddleware } from "srvx/static";
 import app from "./dist/server/server.js";
@@ -17,6 +20,20 @@ const HEADERS = {
 };
 
 const TRUST_PROXY = process.env.TRUST_PROXY === "1";
+
+/**
+ * A demo (DEMO_VISITORS=1): each visitor works on a copy of the app's data of their own
+ * (src/kit/visitor.ts), named by a cookie set on their first request. The request runs as its
+ * visitor, which the database, the uploads and the outbox read through this shared store.
+ */
+const VISITOR = process.env.DEMO_VISITORS === "1" ? new AsyncLocalStorage() : undefined;
+if (VISITOR) globalThis[Symbol.for("app.visitor")] = VISITOR;
+const VISITOR_COOKIE = "demo_visitor";
+function visitorOf(request) {
+  const cookie = request.headers.get("cookie") ?? "";
+  const id = new RegExp(`(?:^|;\\s*)${VISITOR_COOKIE}=([0-9a-f-]{36})(?:;|$)`).exec(cookie)?.[1];
+  return id ? { id, fresh: false } : { id: randomUUID(), fresh: true };
+}
 
 /**
  * A limit per address of `burst` changes, then one a second, for at most `size` addresses: one
@@ -52,14 +69,57 @@ function rateLimiter(burst, size) {
  */
 const limited = rateLimiter(60, 10_000);
 
+/**
+ * A demo's new visitors per address (each a copy of the database): a burst of 20, then one a
+ * second, so a client that never sends its cookie back cannot make copies without end.
+ */
+const newVisitors = rateLimiter(20, 10_000);
+
 function allowed(request) {
   if (request.method === "GET" || request.method === "HEAD") return true;
+  return limited(addressOf(request));
+}
+
+function addressOf(request) {
   // Only behind a proxy that says who the visitor is (TRUST_PROXY=1, e.g. the hosted service)
   // is X-Forwarded-For believed, and then only its last hop, the one that proxy added; anyone
   // else could send a new address with every request.
   const forwarded =
     TRUST_PROXY && request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
-  return limited(forwarded || request.ip || "");
+  return addressKey(forwarded || request.ip || "");
+}
+
+/**
+ * An address as the limits count it: without a port, brackets or a zone; IPv4 as it is (also
+ * when written IPv4-mapped), IPv6 by its /64, which is what one subscriber is given. As
+ * src/kit/address.server.ts.
+ */
+function addressKey(address) {
+  const unbracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(address.trim())?.[1] ?? address.trim();
+  const bare =
+    (/^(\d+\.\d+\.\d+\.\d+):\d+$/.exec(unbracketed)?.[1] ?? unbracketed).split("%")[0] ?? "";
+  if (isIPv4(bare) || !isIPv6(bare)) return bare;
+  let s = bare.toLowerCase();
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number);
+    s = `${s.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head = "", tail] = s.split("::");
+  const front = head ? head.split(":") : [];
+  const back = tail === undefined ? [] : tail ? tail.split(":") : [];
+  const g = (
+    tail === undefined
+      ? front
+      : [...front, ...Array(8 - front.length - back.length).fill("0"), ...back]
+  ).map((x) => Number.parseInt(x, 16));
+  // IPv4-mapped (::ffff:a.b.c.d) is that IPv4 address.
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff)
+    return [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].join(".");
+  return `${g
+    .slice(0, 4)
+    .map((x) => x.toString(16))
+    .join(":")}::/64`;
 }
 
 /**
@@ -113,7 +173,19 @@ serve({
           // The body was not read: the connection closes, so no unread bytes meet the next request.
           { status: refused, headers: { ...HEADERS, Connection: "close" } },
         );
-      const response = await next();
+      // A demo's request runs as its visitor; a new one gets their cookie with the answer.
+      const guest = VISITOR && visitorOf(request);
+      if (guest?.fresh && !newVisitors(addressOf(request)))
+        return new Response("Too many new visitors; try again in a moment.", {
+          status: 429,
+          headers: { "Retry-After": "5", ...HEADERS },
+        });
+      const response = guest ? await VISITOR.run(guest.id, next) : await next();
+      if (guest?.fresh)
+        response.headers.append(
+          "Set-Cookie",
+          `${VISITOR_COOKIE}=${guest.id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400${overHttps(request) ? "; Secure" : ""}`,
+        );
       for (const [name, value] of Object.entries(HEADERS))
         if (!response.headers.has(name)) response.headers.set(name, value);
       // Reached over https (or, behind a trusted proxy, its visitor was): the browser keeps to
@@ -121,13 +193,34 @@ serve({
       if (overHttps(request) && !response.headers.has("Strict-Transport-Security"))
         response.headers.set("Strict-Transport-Security", "max-age=31536000");
       if (!response.headers.has("Cache-Control")) {
-        // The build's files have their content's hash in the name, so a browser keeps them a
-        // year; a page (often a signed-in person's own) is asked for again every time.
-        if (response.ok && new URL(request.url).pathname.startsWith("/assets/"))
+        // The build's files have their content's hash in the name, and a stored file's copy its
+        // id and width, neither ever changed, so a browser keeps them a year; a page (often a
+        // signed-in person's own) is asked for again every time.
+        const kept = new URL(request.url).pathname;
+        const stored =
+          /^\/media\/m_[0-9a-hjkmnp-tv-z]{26}\/w[1-9]\d{1,3}\.webp$/.test(kept) &&
+          response.headers.get("Content-Type")?.split(";")[0]?.trim() === "image/webp";
+        if (response.ok && (kept.startsWith("/assets/") || stored))
           response.headers.set("Cache-Control", "public, max-age=31536000, immutable");
         else if (response.headers.get("Content-Type")?.startsWith("text/html"))
           response.headers.set("Cache-Control", "no-store");
       }
+
+      // A picture opened on its own runs nothing: an SVG with a script in it is only a picture.
+      const path = new URL(request.url).pathname;
+      if (
+        response.ok &&
+        (path.startsWith("/images/") ||
+          path.startsWith("/media/") ||
+          path.startsWith("/uploads/") ||
+          path.endsWith(".svg"))
+      ) {
+        response.headers.set(
+          "Content-Security-Policy",
+          "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+        );
+      }
+
       return response;
     },
     staticMiddleware({ dir: new URL("./dist/client", import.meta.url).pathname }),

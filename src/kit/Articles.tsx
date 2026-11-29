@@ -2,7 +2,7 @@
 // picture, date, author and formatted body, and links to the ones before and after it.
 // To change them, copy this file into src/custom/components/ and edit the copy.
 import { Card } from "#/components/ui/card";
-import { AiMarked } from "./AiMark";
+import { AiMarked, type PictureKind } from "./AiMark";
 import { AppLink } from "./AppLink";
 import { MarkdownText } from "./Markdown";
 import { w } from "./words";
@@ -12,7 +12,14 @@ export interface ArticleCard {
   title: string;
   summary?: string;
   date?: string;
-  picture?: { src: string; alt: string; width: number; height: number; generated?: boolean };
+  picture?: {
+    src: string;
+    alt: string;
+    width: number;
+    height: number;
+    generated?: boolean;
+    kind?: PictureKind;
+  };
 }
 
 export function ArticleList({
@@ -31,24 +38,31 @@ export function ArticleList({
       <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         {items.map((item) => (
           <li key={item.href} data-part="row">
-            <Card className="relative h-full overflow-hidden hover:bg-hover">
+            <Card
+              data-link-card={item.picture ? "" : undefined}
+              className="relative h-full overflow-hidden hover:bg-hover"
+            >
               {item.picture && (
-                <AiMarked generated={item.picture.generated}>
-                  <img
-                    src={item.picture.src}
-                    alt={item.picture.alt}
-                    width={item.picture.width}
-                    height={item.picture.height}
-                    loading="lazy"
-                    className="aspect-[3/2] w-full object-cover"
-                  />
-                </AiMarked>
+                <div className="overflow-hidden">
+                  <AiMarked generated={item.picture.generated} kind={item.picture.kind}>
+                    <img
+                      src={item.picture.src}
+                      alt={item.picture.alt}
+                      width={item.picture.width}
+                      height={item.picture.height}
+                      loading="lazy"
+                      data-link-card-image=""
+                      className="aspect-[3/2] w-full object-cover"
+                    />
+                  </AiMarked>
+                </div>
               )}
               <div className="space-y-2 p-card">
                 {item.date && <p className="text-sm text-muted-foreground">{item.date}</p>}
                 <h2 className="text-lg font-semibold">
                   {/* The whole card opens the article; the link is the title. */}
                   <AppLink
+                    data-part="record-link"
                     href={item.href}
                     className="outline-none after:absolute after:inset-0 focus-visible:underline"
                   >
@@ -64,14 +78,14 @@ export function ArticleList({
       {(older || newer) && (
         <nav aria-label={w.moreArticles} className="flex justify-between gap-4">
           {newer ? (
-            <AppLink href={newer} className="font-medium text-primary">
+            <AppLink href={newer} className="font-medium text-primary-text">
               {w.newerArticles}
             </AppLink>
           ) : (
             <span />
           )}
           {older && (
-            <AppLink href={older} className="font-medium text-primary">
+            <AppLink href={older} className="font-medium text-primary-text">
               {w.olderArticles}
             </AppLink>
           )}
@@ -104,7 +118,7 @@ export function ArticleView({
   return (
     <article data-kit="article" className="mx-auto max-w-3xl space-y-6">
       {picture && (
-        <AiMarked generated={picture.generated} full>
+        <AiMarked generated={picture.generated} kind={picture.kind} full>
           <img
             src={picture.src}
             alt={picture.alt}
@@ -123,7 +137,7 @@ export function ArticleView({
           <p className="text-muted-foreground">{[date, author].filter(Boolean).join(" · ")}</p>
         )}
         {edit && (
-          <AppLink href={edit} className="text-sm font-medium text-primary">
+          <AppLink href={edit} className="text-sm font-medium text-primary-text">
             {w.edit}
           </AppLink>
         )}
@@ -134,14 +148,14 @@ export function ArticleView({
       {(previous || next) && (
         <nav aria-label={w.otherArticles} className="flex justify-between gap-4 border-t pt-6">
           {previous ? (
-            <AppLink href={previous.href} className="text-primary">
+            <AppLink href={previous.href} className="text-primary-text">
               ← {previous.title}
             </AppLink>
           ) : (
             <span />
           )}
           {next && (
-            <AppLink href={next.href} className="text-right text-primary">
+            <AppLink href={next.href} className="text-right text-primary-text">
               {next.title} →
             </AppLink>
           )}

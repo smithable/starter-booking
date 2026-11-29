@@ -54,8 +54,8 @@ test.beforeAll(async ({ browser }) => {
     for (const route of routes) await open(route);
     await context.close();
   };
-  await warm(undefined, ["/", "/schedule", "/blog", "/privacy"]);
-  await warm("admin", ["/sessions", "/class-types", "/instructors", "/messages", "/posts", "/my-bookings", "/admin"]);
+  await warm(undefined, ["/", "/schedule", "/blog", "/about", "/privacy"]);
+  await warm("admin", ["/sessions", "/class-types", "/instructors", "/messages", "/posts", "/my-bookings", "/bookings", "/admin"]);
   if (slow.length) throw new Error(`Pages that did not open while warming up: ${slow.join(", ")}`);
 });
 
@@ -67,6 +67,9 @@ test("Class schedule opens for a visitor", async ({ page }) => {
 });
 test("Blog opens for a visitor", async ({ page }) => {
   await visit(page, "/blog");
+});
+test("About us opens for a visitor", async ({ page }) => {
+  await visit(page, "/about");
 });
 test("Privacy opens for a visitor", async ({ page }) => {
   await visit(page, "/privacy");
@@ -93,6 +96,10 @@ test("Posts needs sign-in", async ({ page }) => {
 });
 test("My bookings needs sign-in", async ({ page }) => {
   await page.goto("/my-bookings");
+  await expect(page).toHaveURL(/sign-in/);
+});
+test("Bookings needs sign-in", async ({ page }) => {
+  await page.goto("/bookings");
   await expect(page).toHaveURL(/sign-in/);
 });
 test("Admin needs sign-in", async ({ page }) => {
@@ -123,8 +130,27 @@ test.describe("signed in as admin", () => {
   test("My bookings opens", async ({ page }) => {
     await visit(page, "/my-bookings");
   });
+  test("Bookings opens", async ({ page }) => {
+    await visit(page, "/bookings");
+  });
   test("Admin opens", async ({ page }) => {
     await visit(page, "/admin");
+  });
+});
+
+test.describe("signed in as staff", () => {
+  test.beforeEach(async ({ page }) => {
+    await signIn(page, "staff");
+  });
+
+  test("Sessions opens", async ({ page }) => {
+    await visit(page, "/sessions");
+  });
+  test("Messages opens", async ({ page }) => {
+    await visit(page, "/messages");
+  });
+  test("Bookings opens", async ({ page }) => {
+    await visit(page, "/bookings");
   });
 });
 

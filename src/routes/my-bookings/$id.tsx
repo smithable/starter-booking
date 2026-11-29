@@ -5,13 +5,15 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "#/db";
 import { auditLog, user } from "#/db/schema";
 import { app } from "#/generated/app";
-import { pageAccess } from "#/generated/pages";
+import { pageAccess, pageUi, pageHead } from "#/generated/pages";
 import { bookingUi, deleteBooking, getBooking, updateBooking } from "#/generated/booking";
 import { bookingSchema } from "#/generated/booking.schema";
+import { bookingName } from "#/generated/booking.name";
 import { sessionOptions } from "#/generated/session";
-import { guardPage } from "#/kit/access";
+import { bookingOwnerOptions } from "#/generated/booking";
+import { guardPage } from "#/kit/page-guard";
 import { ActivityLog } from "#/kit/ActivityLog";
-import { PageHeader } from "#/kit/AppShell";
+import { BackTo, LastChange, PageHeader } from "#/kit/AppShell";
 import { ModelForm } from "#/kit/ModelForm";
 import { w } from "#/kit/words";
 import { currentViewer } from "#/lib/viewer.server";
@@ -33,7 +35,7 @@ const getHistory = createServerFn()
       .map((r) => ({
         id: r.id,
         at: r.at,
-        who: r.who === "visitor" || r.who === "the app" ? r.who : (people.get(r.who) ?? (r.who.startsWith("key:") ? w.aKey(r.who.slice(4)) : w.aRemovedUser(r.who))),
+        who: r.who === "visitor" || r.who === "the app" ? r.who : (people.get(r.who) ?? (r.who.startsWith("key:") ? w.aKey(r.who.slice(4)) : r.who.startsWith("timer:") ? w.byTimer(r.who.slice(6)) : w.aRemovedUser(r.who))),
         action: r.action,
         fields: r.fields,
         details: r.details ? Object.fromEntries(Object.entries(r.details).map(([k, v]) => [k, String(v)])) : null,
@@ -42,11 +44,14 @@ const getHistory = createServerFn()
 
 export const Route = createFileRoute("/my-bookings/$id")({
   beforeLoad: ({ context, location }) => guardPage(pageAccess["my-bookings"], context.viewer, location.href),
-  head: () => ({ meta: [{"title":"My bookings · Stillwater Yoga"}] }),
   loader: async ({ params }) => {
     const found = await getBooking({ data: Number(params.id) });
     if (!found) throw notFound();
-    return { ...found, options: { sessionId: await sessionOptions() }, history: await getHistory({ data: Number(params.id) }) };
+    return { ...found, options: { sessionId: await sessionOptions(), attendeeId: await bookingOwnerOptions() }, history: await getHistory({ data: Number(params.id) }) };
+  },
+  head: ({ loaderData }) => {
+    const row = loaderData?.row;
+    return pageHead("my-bookings", row ? String(bookingName(row as Record<string, unknown>)) : undefined);
   },
   component: BookingPage,
 });
@@ -57,7 +62,9 @@ function BookingPage() {
   const back = () => navigate({ to: "/my-bookings" });
   return (
     <>
-      <PageHeader title={`Booking #${row.id}`} />
+      <BackTo to="/my-bookings" title={pageUi["my-bookings"].title} />
+      <PageHeader title={bookingName(row as Record<string, unknown>)} />
+      <LastChange at={history?.[0]?.at ?? row.updatedAt} who={history?.[0]?.who} app={app} />
       <ModelForm
         key={String(row.updatedAt)}
         ui={bookingUi}

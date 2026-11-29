@@ -3,7 +3,10 @@ import { createInsertSchema } from "drizzle-zod";
 import type { z } from "zod";
 import * as schema from "#/db/schema";
 
+/** What a session may be given: a form's values and what the app fills (an action's set). */
+export const sessionSettable = createInsertSchema(schema.sessions).omit({ id: true, ownerId: true, createdAt: true, updatedAt: true });
 /** What a session's form sends, checked. */
-export const sessionSchema = createInsertSchema(schema.sessions).omit({ id: true, ownerId: true, createdAt: true, updatedAt: true });
+export const sessionSchema = sessionSettable;
 
+export type SessionSettable = z.output<typeof sessionSettable>;
 export type SessionValues = z.output<typeof sessionSchema>;

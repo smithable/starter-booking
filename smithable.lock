@@ -1,5 +1,6 @@
 {
   "smithable": "0.0.0",
+  "kitRevision": "f7271fd686da0d96be1d37d1141e3e5f945d6a00bf5c08f96c8c28a948ef1068",
   "spec": "0.1",
   "adapter": "tanstack",
   "stackProfile": "2026-09"

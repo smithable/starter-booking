@@ -2,7 +2,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { originOf } from "#/kit/origin";
 
-const ROBOTS = "User-agent: *\nAllow: /$\nAllow: /schedule\nAllow: /blog\nAllow: /privacy\nAllow: /assets/\nAllow: /images/\nAllow: /files/\nDisallow: /\n";
+const ROBOTS = "User-agent: *\nAllow: /$\nAllow: /schedule\nAllow: /blog\nAllow: /about\nAllow: /privacy\nAllow: /assets/\nAllow: /images/\nAllow: /media/\nAllow: /files/\nDisallow: /\n";
 
 export const Route = createFileRoute("/robots.txt")({
   server: {

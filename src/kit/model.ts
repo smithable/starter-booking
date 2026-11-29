@@ -31,6 +31,8 @@ export type FieldKind =
 export interface FieldUi {
   name: string;
   label: string;
+  /** Where its label's wording is kept when not under the form's model (an action's dialog). */
+  text?: string;
   kind: FieldKind;
   required: boolean;
   /** Computed by a formula: shown, never entered. */
@@ -78,6 +80,12 @@ export interface FieldControlProps {
   /** The record being edited, when it exists. */
   record?: number;
   onChange: (value: string) => void;
+  /** The form's other inputs, by field name, for a control that depends on them (a time picker). */
+  values?: Record<string, string | boolean>;
+  /** Sets another field of the form. */
+  set?: (name: string, value: string) => void;
+  /** The app's time zone, for a control that shows times. */
+  timeZone?: string;
   "aria-invalid"?: boolean;
   "aria-describedby"?: string;
 }
@@ -125,7 +133,12 @@ export interface AppUi {
 export type Row = { id: number } & Record<string, unknown>;
 
 /** Choices for a reference field, keyed by the field's name, e.g. { customerId: [...] }. */
-export type Options = Record<string, { value: number | string; label: string }[]>;
+/** Each field's choices; null for a field not the viewer's to fill (an owner they cannot choose). */
+/** A choice's `detail`: a line under its name where there is room (the ux file's record subtitle). */
+export type Options = Record<
+  string,
+  { value: number | string; label: string; detail?: string }[] | null
+>;
 
 /**
  * Marks a visible text with where its wording is kept, e.g. "pages.customers.title", so the
@@ -135,14 +148,27 @@ export function textMarker(path: string) {
   return import.meta.env.DEV ? { "data-sm-text": path } : {};
 }
 
+export function navigationMarker(page?: string) {
+  return import.meta.env.DEV
+    ? { "data-sm-concept": page ? `navigation:landing.${page}` : "navigation:workspace" }
+    : {};
+}
+
+export function menuItemMarker(page: string | undefined) {
+  return import.meta.env.DEV && page
+    ? { "data-sm-concept": `text:pages.${page}.title`, "data-sm-part": "menu-item" }
+    : {};
+}
+
 /**
  * Marks an element with the part of the app description it shows, for the preview editor
- * (select a field, drag a column). Only in development: production builds leave it out.
+ * (select a field, drag a column, a record's value: where it comes from). Only in development:
+ * production builds leave it out.
  */
 export function editorMarker(
   ui: ModelUi,
   field?: FieldUi,
-  part?: "field" | "column",
+  part?: "field" | "column" | "value",
   page?: string,
 ) {
   if (!import.meta.env.DEV || !ui.model) return {};

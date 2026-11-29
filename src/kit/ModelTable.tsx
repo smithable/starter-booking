@@ -10,7 +10,7 @@ import {
   ImageIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Card } from "#/components/ui/card";
@@ -23,11 +23,13 @@ import {
   TableRow,
 } from "#/components/ui/table";
 import { cn } from "#/lib/utils";
-import { AiMarked } from "./AiMark";
+import { AiMarked, type PictureKind } from "./AiMark";
 import { csvName, csvOf, download } from "./csv";
-import { displayValue, formatValue } from "./format";
+import { pictureSet, versioned } from "./file-address";
+import { displayValue, formatValue, numberText } from "./format";
 import { MoreOnScroll } from "./MoreOnScroll";
 import { type AppUi, editorMarker, type RecordFieldUi, type RecordUi, type Row } from "./model";
+import { PictureDialog } from "./PictureDialog";
 import { w } from "./words";
 
 interface ModelTableProps<R extends Row> {
@@ -50,6 +52,18 @@ interface ModelTableProps<R extends Row> {
   page?: string;
   /** Cards on wide screens too, instead of a table (a phone shows cards anyway). */
   view?: "table" | "cards";
+  /** The picture field on top of each card; unsaid, the model's first (the generator names it). */
+  cover?: keyof R & string;
+  /**
+   * `picture`: a card's picture opens whole, then steps through the pictures of the records shown;
+   * the cards are two across and their pictures bigger.
+   */
+  opens?: "picture";
+  /**
+   * A round mark before each title (look-gap §4): the record's initials on a colour of their own,
+   * or its picture (initials where it has none).
+   */
+  mark?: "initials" | "picture";
   /** The model's icon, shown where a picture is missing. */
   icon?: LucideIcon;
   /** A heart on each record: the ids the viewer saved, and what a click does (sign in, for a visitor). */
@@ -67,8 +81,17 @@ interface ModelTableProps<R extends Row> {
   paging?: { page: number; size: number; total: number; to: (page: number) => void };
   /** More of a longer list as the reader scrolls (cards): how many in all, and loading the next. */
   more?: { total: number; load: () => Promise<void> };
+  /**
+   * A last row (docs/design/intents.md §5): how many records fit the filters and the search, and
+   * the sum of each named number over all of them, worked out by the server.
+   */
+  totals?: { count: number; sums: Record<string, number> };
   /** The whole list as it is filtered, for "Export CSV" (the selection bar exports chosen rows). */
-  exportRows?: () => Promise<R[]>;
+  /** The rows to export, or with how many fit (an export past the cap says so); a page copied
+   * before the count came may still give the rows alone. */
+  exportRows?: () => Promise<R[] | { rows: R[]; total?: number }>;
+  /** The page's name, for the file's: bookings-2026-11-03.csv. */
+  exportName?: string;
   /**
    * Sorting by a column's header (the page's sortable fields): each column's key in the address,
    * the order now ("key", or "-key" for largest or latest first) and choosing another.
@@ -84,7 +107,7 @@ interface ModelTableProps<R extends Row> {
 export function Pager({ page, size, total, to }: NonNullable<ModelTableProps<Row>["paging"]>) {
   if (total <= size) return null;
   const last = Math.max(1, Math.ceil(total / size));
-  const number = (n: number) => new Intl.NumberFormat().format(n);
+  const number = (n: number) => numberText(n);
   return (
     <nav
       aria-label={w.pages}
@@ -131,9 +154,18 @@ export function SaveButton({
       onClick={onToggle}
       className="relative z-10 -m-2.5 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <Heart aria-hidden className={cn("size-5", saved && "fill-current text-primary")} />
+      <Heart aria-hidden className={cn("size-5", saved && "fill-current text-primary-text")} />
     </button>
   );
+}
+
+/** What a record's picture (for several, the cover) is, as recorded when it was placed (AiMark.tsx). */
+function pictureKind<R>(row: R, field: RecordFieldUi<R>): PictureKind | undefined {
+  const value = field.get(row);
+  const picture = Array.isArray(value) ? value[0] : value;
+  return picture && typeof picture === "object" && "kind" in picture
+    ? (picture.kind as PictureKind)
+    : undefined;
 }
 
 /** Whether a record's picture (for several, the cover) was made by an AI (AiMark.tsx). */
@@ -176,18 +208,27 @@ export function ModelTable<R extends Row>({
   below = {},
   page,
   view = "table",
+  cover,
+  opens,
   icon,
   saved,
   thread,
   rowActions,
+  mark,
   selection,
   paging,
   more,
+  totals,
   exportRows,
+  exportName,
   sorting,
 }: ModelTableProps<R>) {
   // The row a shift-click selects from: a range, as in a file list or a spreadsheet.
   const anchor = useRef<number | null>(null);
+  // A card's picture shown whole: the dialog, and the record whose picture it shows (by id, so a
+  // refresh of the rows never turns it into another record's).
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [shownId, setShownId] = useState<R["id"]>();
   // A computed field the server sent is kept: a total over related records is worked out there,
   // where the records are (a list strips them). One it did not (a related list's rows) is filled in.
   const shown = ui.compute
@@ -198,9 +239,51 @@ export function ModelTable<R extends Row>({
         return { ...row, ...Object.fromEntries(computed) } as R;
       })
     : rows;
-  const columns = (chosen ?? ui.columns)
+  const visible = (chosen ?? ui.columns)
     .filter((name) => !(hide as string[]).includes(name))
+    // A picture mark is the picture: not again in a column of its own.
+    .filter(
+      (name) =>
+        mark !== "picture" ||
+        !ui.fields.some((f) => f.name === name && (f.kind === "picture" || f.kind === "pictures")),
+    )
     .flatMap((name) => ui.fields.filter((f) => f.name === name));
+  // Every column hidden (a related list whose only field is the record it is on): the record's
+  // own title, so each row can still be told apart and opened.
+  const fallback = (hide as string[]).includes(ui.titleField) ? "id" : ui.titleField;
+  const columns: RecordFieldUi<R>[] = visible.length
+    ? visible
+    : [
+        ui.fields.find((f) => f.name === fallback) ?? {
+          name: fallback,
+          label: ui.label,
+          kind: fallback === "id" ? "int" : "string",
+          required: true,
+          get: (row) => (row as Record<string, unknown>)[fallback],
+        },
+      ];
+  // Before the empty list's early return: React needs the same hooks on every render.
+  const pictureField = ui.fields.find((f) => f.kind === "picture" || f.kind === "pictures");
+  // Cards show a picture on top when the model has pictures and a record shown has one: a
+  // record without one gets the placeholder so the cards stay even, and a page of records
+  // without any shows text cards, never a row of empty slots.
+  const coverField = (cover && ui.fields.find((f) => f.name === cover)) || pictureField;
+  const hasPicture = (row: R) =>
+    coverField !== undefined && formatValue(coverField, displayValue(coverField, row), app) !== "—";
+  const cardPicture = view === "cards" && shown.some(hasPicture) ? coverField : undefined;
+  // Pictures that open step through those of the records shown, in the list's order; the record
+  // shown gone from the list (deleted, filtered out), the dialog closes and shows nothing meanwhile.
+  const opening = opens === "picture" && cardPicture !== undefined;
+  // The layout follows the choice, not what the filters leave: two across even with no picture.
+  const wide = view === "cards" && opens === "picture";
+  const covered = opening ? shown.filter(hasPicture) : [];
+  const shownAt = covered.findIndex((row) => row.id === shownId);
+  useEffect(() => {
+    if (shownAt >= 0) return;
+    dialog.current?.close();
+    // The dialog may be gone already (no picture left), so no close event clears it.
+    setShownId(undefined);
+  }, [shownAt]);
   if (rows.length === 0) {
     return (
       <Card
@@ -250,6 +333,9 @@ export function ModelTable<R extends Row>({
     );
   };
   const title = columns.find((f) => f.name === ui.titleField) ?? columns[0];
+  // A name made of parts, and the lines under it, as the server sets them (record-names.md).
+  const named = (row: R) => (row as { $name?: string }).$name;
+  const lines = (row: R) => (row as { $lines?: { subtitle?: string; detail?: string } }).$lines;
   // Cards view shows the picture on top, so not again among the details.
   const others = columns.filter(
     (f) => f !== title && !(view === "cards" && (f.kind === "picture" || f.kind === "pictures")),
@@ -259,10 +345,63 @@ export function ModelTable<R extends Row>({
   const date = others.find((f) => f.kind === "date" || f.kind === "datetime");
   const secondary = others.find((f) => f !== status && f !== amount && f !== date);
   const description = ui.fields.find((f) => f.name === ui.descriptionField);
-  const pictureField = ui.fields.find((f) => f.kind === "picture" || f.kind === "pictures");
-  // A picture's address; for several pictures, the cover's (the first).
-  const pictureSrc = (field: RecordFieldUi<R>, row: R) =>
-    `/files/${ui.model?.replace(/[A-Z]/g, (c, i) => `${i ? "-" : ""}${c.toLowerCase()}`)}/${row.id}/${field.name}${field.kind === "pictures" ? "/0" : ""}`;
+  // A picture's address; for several pictures, the cover's (the first). With its smaller copies
+  // as a srcset, so a thumbnail or a card loads no more than it shows.
+  const pictureAt = (field: RecordFieldUi<R>, row: R) => {
+    const value = (row as Record<string, unknown>)[field.name];
+    const address = `/files/${ui.model?.replace(/[A-Z]/g, (c, i) => `${i ? "-" : ""}${c.toLowerCase()}`)}/${row.id}/${field.name}${field.kind === "pictures" ? "/0" : ""}`;
+    const stored = (Array.isArray(value) ? value[0] : value) as Parameters<typeof pictureSet>[1];
+    return { src: versioned(address, stored), srcSet: pictureSet(address, stored) };
+  };
+  // The mark before a title: a picture where asked and there is one, else initials on a hue of the
+  // chart's, the same for the same name everywhere.
+  const nameOf = (row: R) =>
+    named(row) ??
+    formatValue(title as RecordFieldUi<R>, displayValue(title as RecordFieldUi<R>, row), app);
+  const markOf = (row: R) => {
+    if (!mark) return null;
+    const name = nameOf(row);
+    if (
+      mark === "picture" &&
+      pictureField &&
+      formatValue(pictureField, displayValue(pictureField, row), app) !== "—" &&
+      ui.model
+    )
+      return (
+        <AiMarked
+          generated={generatedPicture(row, pictureField)}
+          kind={pictureKind(row, pictureField)}
+          tiny
+          className="shrink-0"
+        >
+          <img
+            data-part="mark"
+            {...pictureAt(pictureField, row)}
+            sizes="2rem"
+            alt=""
+            className="size-8 shrink-0 rounded-full object-cover"
+          />
+        </AiMarked>
+      );
+    const initials = name
+      .split(/\s+/)
+      .filter((word) => /\p{L}/u.test(word))
+      .slice(0, 2)
+      .map((word) => (word.match(/\p{L}/u)?.[0] ?? "").toUpperCase())
+      .join("");
+    const hue = [...name].reduce((sum, c) => (sum * 31 + (c.codePointAt(0) ?? 0)) % 9973, 0) % 5;
+    return (
+      // The letters drawn from an attribute, so the cell's own text stays the name alone (what a
+      // screen reader reads, and what is copied).
+      <span
+        data-part="mark"
+        data-initials={initials || "·"}
+        aria-hidden
+        className="flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-foreground before:content-[attr(data-initials)]"
+        style={{ backgroundColor: `color-mix(in oklch, var(--chart-${hue + 1}) 30%, var(--card))` }}
+      />
+    );
+  };
   const cell = (field: RecordFieldUi<R>, row: R) => {
     const text = formatValue(field, displayValue(field, row), app);
     if ((field.kind === "picture" || field.kind === "pictures") && text === "—")
@@ -270,11 +409,19 @@ export function ModelTable<R extends Row>({
     // A picture as a thumbnail; its address is the record's, so it is as private as the record.
     if ((field.kind === "picture" || field.kind === "pictures") && text !== "—" && ui.model)
       return (
-        <img
-          src={pictureSrc(field, row)}
-          alt={text}
-          className="h-10 w-10 rounded-md border object-cover"
-        />
+        <AiMarked
+          generated={generatedPicture(row, field)}
+          kind={pictureKind(row, field)}
+          tiny
+          className="w-fit"
+        >
+          <img
+            {...pictureAt(field, row)}
+            sizes="2.5rem"
+            alt={text}
+            className="h-10 w-10 rounded-md border object-cover"
+          />
+        </AiMarked>
       );
     // A long text (a message's words, where a model has nothing shorter to show) cut to two lines.
     if ((field.kind === "text" || field.kind === "markdown") && text !== "—")
@@ -288,6 +435,8 @@ export function ModelTable<R extends Row>({
     onOpen ? (
       <button
         type="button"
+        data-part="record-open"
+        data-record-id={String(row.id)}
         onClick={() => onOpen(row)}
         className={cn(
           "cursor-pointer text-left font-semibold outline-none after:absolute after:inset-0 focus-visible:after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring",
@@ -299,33 +448,36 @@ export function ModelTable<R extends Row>({
     ) : (
       children
     );
-  // A record's checkbox; shift-click sets the range from the last one clicked to its state.
-  const check = (row: R, index: number, size = "size-4") =>
+  // A record's checkbox; shift-click sets the range from the last one clicked to its state. On a
+  // card its label is the 44 by 44 a finger needs, and the box keeps its size.
+  const check = (row: R, index: number, size = "size-4", target = "contents") =>
     selection && (
-      <input
-        type="checkbox"
-        data-part="select"
-        aria-label={w.selectIt(
-          title ? formatValue(title, displayValue(title, row), app) : `#${row.id}`,
-        )}
-        checked={selection.ids.has(row.id)}
-        onChange={(e) => {
-          const next = new Set(selection.ids);
-          const from =
-            (e.nativeEvent as MouseEvent).shiftKey && anchor.current !== null
-              ? anchor.current
-              : index;
-          for (let i = Math.min(from, index); i <= Math.max(from, index); i++) {
-            const id = shown[i]?.id;
-            if (id === undefined) continue;
-            if (e.target.checked) next.add(id);
-            else next.delete(id);
-          }
-          anchor.current = index;
-          selection.onChange(next);
-        }}
-        className={`relative z-10 ${size} cursor-pointer accent-primary`}
-      />
+      <label className={target}>
+        <input
+          type="checkbox"
+          data-part="select"
+          aria-label={w.selectIt(
+            title ? formatValue(title, displayValue(title, row), app) : `#${row.id}`,
+          )}
+          checked={selection.ids.has(row.id)}
+          onChange={(e) => {
+            const next = new Set(selection.ids);
+            const from =
+              (e.nativeEvent as MouseEvent).shiftKey && anchor.current !== null
+                ? anchor.current
+                : index;
+            for (let i = Math.min(from, index); i <= Math.max(from, index); i++) {
+              const id = shown[i]?.id;
+              if (id === undefined) continue;
+              if (e.target.checked) next.add(id);
+              else next.delete(id);
+            }
+            anchor.current = index;
+            selection.onChange(next);
+          }}
+          className={`relative z-10 ${size} cursor-pointer accent-primary`}
+        />
+      </label>
     );
   const all =
     selection !== undefined && shown.length > 0 && shown.every((r) => selection.ids.has(r.id));
@@ -343,7 +495,11 @@ export function ModelTable<R extends Row>({
       {/* Phones: one card per record: its name and status, a contact or other identifier, its description, then a date and a key amount. */}
       <ul
         className={
-          view === "cards" ? "grid gap-3 md:grid-cols-2 xl:grid-cols-3" : "space-y-3 md:hidden"
+          wide
+            ? "grid gap-4 md:grid-cols-2"
+            : view === "cards"
+              ? "grid gap-3 md:grid-cols-2 xl:grid-cols-3"
+              : "space-y-3 md:hidden"
         }
       >
         {shown.map((row, index) => (
@@ -351,30 +507,62 @@ export function ModelTable<R extends Row>({
             <Card
               className={cn(
                 "relative space-y-3 p-5 hover:bg-hover",
-                view === "cards" && pictureField && "overflow-hidden pt-0",
+                cardPicture && "overflow-hidden pt-0",
               )}
             >
               {/* The checkbox sits in the picture's corner, or in a column of its own beside the title. */}
-              {selection && view === "cards" && pictureField && (
-                <span className="absolute top-3 left-3 z-10 rounded bg-card/90 p-1">
-                  {check(row, index, "size-6")}
+              {selection && cardPicture && (
+                <span className="absolute top-1 left-1 z-20">
+                  {check(
+                    row,
+                    index,
+                    "size-6",
+                    "relative flex size-11 cursor-pointer items-center justify-center before:absolute before:size-8 before:rounded-sm before:bg-card/90",
+                  )}
                 </span>
               )}
-              {/* Cards of a model with pictures show the record's, or a placeholder without one. */}
-              {view === "cards" &&
-                pictureField &&
-                (formatValue(pictureField, displayValue(pictureField, row), app) !== "—" ? (
+              {/* Cards of a model with pictures show the record's, or a placeholder without one; a
+                  picture that opens is a button: the picture whole, then the next record's. */}
+              {cardPicture &&
+                (opening && hasPicture(row) ? (
+                  <button
+                    type="button"
+                    data-part="cover"
+                    aria-label={w.openPicture(nameOf(row))}
+                    className="relative z-10 -mx-5 block w-[calc(100%+2.5rem)] cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => {
+                      setShownId(row.id);
+                      dialog.current?.showModal();
+                    }}
+                  >
+                    <AiMarked
+                      generated={generatedPicture(row, cardPicture)}
+                      kind={pictureKind(row, cardPicture)}
+                      className="w-full"
+                    >
+                      <img
+                        {...pictureAt(cardPicture, row)}
+                        sizes="(min-width: 768px) 50vw, 100vw"
+                        alt={nameOf(row)}
+                        loading="lazy"
+                        className="aspect-[4/3] w-full object-cover"
+                      />
+                    </AiMarked>
+                  </button>
+                ) : hasPicture(row) ? (
                   <AiMarked
-                    generated={generatedPicture(row, pictureField)}
+                    generated={generatedPicture(row, cardPicture)}
+                    kind={pictureKind(row, cardPicture)}
                     className="-mx-5 w-[calc(100%+2.5rem)]"
                   >
                     <img
-                      src={pictureSrc(pictureField, row)}
-                      alt={formatValue(pictureField, displayValue(pictureField, row), app)}
+                      {...pictureAt(cardPicture, row)}
+                      sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
+                      alt={formatValue(cardPicture, displayValue(cardPicture, row), app)}
                       loading="lazy"
                       className={cn(
                         "aspect-[3/2] object-cover",
-                        generatedPicture(row, pictureField)
+                        generatedPicture(row, cardPicture)
                           ? "w-full"
                           : "-mx-5 w-[calc(100%+2.5rem)] max-w-none",
                       )}
@@ -383,15 +571,38 @@ export function ModelTable<R extends Row>({
                 ) : (
                   <PicturePlaceholder
                     icon={icon}
-                    className="-mx-5 aspect-[3/2] w-[calc(100%+2.5rem)]"
+                    className={cn(
+                      "-mx-5 w-[calc(100%+2.5rem)]",
+                      wide ? "aspect-[4/3]" : "aspect-[3/2]",
+                    )}
                   />
                 ))}
               <div className="flex items-start justify-between gap-3">
-                {selection && !(view === "cards" && pictureField) && (
-                  <span className="-ml-1 shrink-0">{check(row, index, "size-6")}</span>
+                {selection && !cardPicture && (
+                  <span className="relative z-10 -my-2.5 -ml-3 flex size-11 shrink-0">
+                    {check(
+                      row,
+                      index,
+                      "size-6",
+                      "flex size-11 cursor-pointer items-center justify-center",
+                    )}
+                  </span>
                 )}
+                {/* The mark before the title, on a card too (a phone shows cards); a cards view
+                    with a picture shows it on top instead. */}
+                {mark && !cardPicture && markOf(row)}
                 <div className="min-w-0 flex-1 space-y-1">
-                  {title && open(row, cell(title, row), "break-words text-base font-semibold")}
+                  {named(row) !== undefined
+                    ? open(row, named(row), "break-words text-base font-semibold")
+                    : title && open(row, cell(title, row), "break-words text-base font-semibold")}
+                  {lines(row)?.subtitle && (
+                    <p className="break-words text-sm">{lines(row)?.subtitle}</p>
+                  )}
+                  {lines(row)?.detail && (
+                    <p className="break-words text-sm text-muted-foreground">
+                      {lines(row)?.detail}
+                    </p>
+                  )}
                   {secondary && <p className="break-words text-sm">{stacked(secondary, row)}</p>}
                   {description && Boolean(displayValue(description, row)) && (
                     <p
@@ -488,7 +699,7 @@ export function ModelTable<R extends Row>({
                               order === "ascending" ? `-${key}` : order ? undefined : key,
                             )
                           }
-                          className="inline-flex cursor-pointer items-center gap-1 uppercase outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                          className="inline-flex cursor-pointer items-center gap-1 label-text outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           {label}
                           {order === "ascending" ? (
@@ -530,6 +741,7 @@ export function ModelTable<R extends Row>({
                       key={field.name}
                       data-part="cell"
                       data-field={field.name}
+                      {...editorMarker(ui, field, "value")}
                       className={cn(
                         numeric(field.kind) && "text-right tabular-nums",
                         // A date and its time on one line.
@@ -538,7 +750,18 @@ export function ModelTable<R extends Row>({
                         field.name === ui.titleField && "min-w-40 font-semibold",
                       )}
                     >
-                      {field === title ? open(row, cell(field, row)) : stacked(field, row)}
+                      {field === title ? (
+                        mark ? (
+                          <span className="flex items-center gap-3">
+                            {markOf(row)}
+                            {open(row, cell(field, row))}
+                          </span>
+                        ) : (
+                          open(row, cell(field, row))
+                        )
+                      ) : (
+                        stacked(field, row)
+                      )}
                     </TableCell>
                   ))}
                   {thread && <TableCell>{messages(row)}</TableCell>}
@@ -558,30 +781,134 @@ export function ModelTable<R extends Row>({
                   )}
                 </TableRow>
               ))}
+              {totals && (
+                <TableRow
+                  data-part="totals"
+                  className="bg-muted/50 font-semibold hover:bg-muted/50"
+                >
+                  {selection && <TableCell />}
+                  {columns.map((field) => (
+                    <TableCell
+                      key={field.name}
+                      data-field={field.name}
+                      className={cn(numeric(field.kind) && "text-right tabular-nums")}
+                    >
+                      {field.name in totals.sums
+                        ? formatValue(field, totals.sums[field.name], app)
+                        : field === columns.find((f) => !(f.name in totals.sums))
+                          ? w.totalsRow(totals.count)
+                          : null}
+                    </TableCell>
+                  ))}
+                  {thread && <TableCell />}
+                  {saved && <TableCell />}
+                  {rowActions && <TableCell className="sticky right-0 bg-muted/50" />}
+                </TableRow>
+              )}
             </TableBody>
           </Table>
         </Card>
       )}
+      {totals && (
+        // Cards, and the phone's list, have no last row: the totals as a line under them.
+        <p
+          data-part="totals-line"
+          className={cn("text-sm font-semibold", view !== "cards" && "md:hidden")}
+        >
+          {[
+            w.totalsRow(totals.count),
+            ...columns
+              .filter((f) => f.name in totals.sums)
+              .map((f) => `${f.label}: ${formatValue(f, totals.sums[f.name], app)}`),
+          ].join(" · ")}
+        </p>
+      )}
       {paging && <Pager {...paging} />}
       {more && <MoreOnScroll shown={rows.length} total={more.total} onMore={more.load} />}
-      {exportRows && <ExportCsv ui={ui} all={exportRows} />}
+      {exportRows && (
+        <ExportCsv
+          ui={ui}
+          all={exportRows}
+          name={exportName ?? ui.pluralLabel.toLowerCase().replace(/\s+/g, "-")}
+          timeZone={app.timeZone}
+        />
+      )}
+      {opening && cardPicture && (
+        <PictureDialog
+          dialog={dialog}
+          open={shownAt}
+          show={(i) => setShownId(covered[(i + covered.length) % covered.length]?.id)}
+          onClose={() => setShownId(undefined)}
+          pictures={covered.map((row) => ({
+            image: {
+              src: pictureAt(cardPicture, row).src,
+              alt: nameOf(row),
+              generated: generatedPicture(row, cardPicture),
+              kind: pictureKind(row, cardPicture),
+            },
+            caption: nameOf(row),
+            action: onOpen && (
+              <button
+                type="button"
+                data-part="record-open"
+                className="cursor-pointer underline underline-offset-4"
+                onClick={() => {
+                  dialog.current?.close();
+                  onOpen(row);
+                }}
+              >
+                {w.openIt}
+              </button>
+            ),
+          }))}
+        />
+      )}
     </div>
   );
 }
 
 /** "Export CSV" under a list: every record it shows as filtered, not only this page. */
-function ExportCsv<R extends Row>({ ui, all }: { ui: RecordUi<R>; all: () => Promise<R[]> }) {
+/**
+ * Export CSV: the list as it is filtered and sorted, up to the app's cap; past it, the page and the
+ * file's name say how many of how many were exported, never a silent cut.
+ */
+function ExportCsv<R extends Row>({
+  ui,
+  all,
+  name,
+  timeZone,
+}: {
+  ui: RecordUi<R>;
+  all: () => Promise<R[] | { rows: R[]; total?: number }>;
+  name: string;
+  timeZone?: string;
+}) {
   const [busy, setBusy] = useState(false);
+  const [cut, setCut] = useState<string>();
   const save = async () => {
     setBusy(true);
     try {
-      download(csvName(ui), csvOf(ui, await all()));
+      const got = await all();
+      const rows = Array.isArray(got) ? got : got.rows;
+      const total = Array.isArray(got) ? rows.length : (got.total ?? rows.length);
+      const cut = total > rows.length;
+      setCut(cut ? w.exportedSome(rows.length, total) : undefined);
+      // The file stays a table (its first line the header); its name says what it holds.
+      download(
+        csvName(name, timeZone, cut ? { shown: rows.length, total } : undefined),
+        csvOf(ui, rows, timeZone),
+      );
     } finally {
       setBusy(false);
     }
   };
   return (
-    <div data-part="export" className="flex justify-end py-1">
+    <div data-part="export" className="flex items-center justify-end gap-2 py-1">
+      {cut && (
+        <span role="status" className="text-xs text-muted-foreground">
+          {cut}
+        </span>
+      )}
       <Button variant="ghost" size="sm" disabled={busy} onClick={() => void save()}>
         <Download aria-hidden />
         {w.exportCsv}

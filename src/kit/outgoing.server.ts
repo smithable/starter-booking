@@ -9,12 +9,13 @@ import { lookup } from "node:dns/promises";
 import { and, eq, isNull, lte } from "drizzle-orm";
 import { db } from "#/db";
 import { outgoingCall, outgoingMail } from "#/db/schema";
-import { AccessDenied, type Viewer } from "./access";
+import { AccessDenied, Conflict, type Viewer } from "./access";
 import { audit } from "./audit.server";
 import { post, proxied, proxyRefusal } from "./call.server";
+import { dayText } from "./format";
 import { log } from "./log.server";
 import { mailConfigured, sendMail } from "./mail";
-import { pauseAfter, privateAddress, targetSettings } from "./outgoing";
+import { pauseAfter, privateAddress, targetSettings, withoutTokens } from "./outgoing";
 import { outsideTrace } from "./trace.server";
 import { w } from "./words";
 
@@ -34,14 +35,17 @@ export interface Recipient {
   email?: string | null;
   /** A user's own language, in an app of several (docs/design/languages.md §3.3). */
   language?: string | null;
+  /** A number on the record, for a text (notifications.md §5); a user's own is looked up. */
+  phone?: string | null;
 }
 
 /** What happened to which record, and how the mail shows it. */
 export interface Happening {
   /** The entry's name in smithable.yml, e.g. bookingMade. */
   entry: string;
-  model: string;
-  record: number;
+  /** The record's model and id; none for a custom action's or custom code's mail. */
+  model: string | null;
+  record: number | null;
   subject: string;
   /** The content file's text, above the record. */
   text?: string;
@@ -53,6 +57,29 @@ export interface Happening {
   letter?: string;
   /** A mail of a record's thread (docs/design/mail-threads.md §4). */
   thread?: Thread;
+  /**
+   * The link to a copy of the record's document for one recipient (record-documents.md §5): its
+   * address stands where the texts say {view}, made when the mail to them is queued.
+   */
+  view?: (email: string) => string;
+  /** The link to pay for the record (payments.md §4.1), one per recipient, where the texts say {pay}. */
+  pay?: (email: string) => string;
+}
+
+/** Where a mail's text says {view}, until each recipient's own address is put in its place. */
+export const VIEW_MARK = "\u0000view\u0000";
+/** Where a mail's text says {pay}, likewise. */
+export const PAY_MARK = "\u0000pay\u0000";
+
+/** What a push or a text says of a mail with {view} or {pay}: nothing where a link would stand. */
+export function unviewed(happening: Happening): Happening {
+  const { view: _view, pay: _pay, ...rest } = happening;
+  const without = (s: string) => s.split(VIEW_MARK).join("").split(PAY_MARK).join("");
+  return {
+    ...rest,
+    subject: without(rest.subject),
+    ...(rest.text !== undefined ? { text: without(rest.text) } : {}),
+  };
 }
 
 /** Where a thread mail belongs: its tag, the ids it answers, where a reply goes, and its own id kept. */
@@ -77,16 +104,133 @@ function base(): string {
   return process.env.BETTER_AUTH_URL ?? (import.meta.env.DEV ? "http://localhost:3000" : "");
 }
 
+/** A record page's full address, for the link in a mail and the `{link}` placeholder; nothing without a base. */
+export function linkTo(path: string | undefined, at = base()): string {
+  return path && at ? `${at.replace(/\/$/, "")}${path}` : "";
+}
+
 /** The mail's text: the content file's words, the record's fields, a link to it. */
 export function mailText(happening: Happening, at = base()): string {
+  const link = linkTo(happening.link, at);
   return [
     happening.text,
     happening.fields.map(([label, value]) => `${label}: ${value}`).join("\n"),
-    happening.link && at ? `${w.openIt}: ${at.replace(/\/$/, "")}${happening.link}` : undefined,
+    link ? `${w.openIt}: ${link}` : undefined,
   ]
     .filter(Boolean)
     .join("\n\n");
 }
+
+/**
+ * The fields a mail lists under its text (outgoing-templates.md §2): the entry's `show` in its
+ * order, none, or all of the record page's; with `previous`, a listed field with another value
+ * before the change says what it was.
+ */
+export function shownFields(
+  labels: [string, string][],
+  values: Record<string, string>,
+  before: Record<string, string> | undefined,
+  show?: string[] | "none",
+  previous?: boolean,
+): [string, string][] {
+  if (show === "none") return [];
+  const names = show ?? labels.map(([name]) => name);
+  return names.map((name) => {
+    const now = values[name] ?? "";
+    const was = before?.[name];
+    const label = labels.find(([n]) => n === name)?.[1] ?? name;
+    return [label, previous && was !== undefined && was !== now ? `${now} (${w.was} ${was})` : now];
+  });
+}
+
+/** A worked-out field a mail names: its name, label, how to work it out, how its page writes it. */
+export type Worked = [
+  name: string,
+  label: string,
+  value: () => unknown,
+  written: (value: unknown) => string,
+];
+
+/**
+ * The worked-out values a mail names (record-documents.md §3), worked out now, in the change's
+ * transaction, and written as the record page writes them. One with no value (its formula fails,
+ * or gives nothing) refuses the change, so a mail never goes out with a hole where an amount
+ * should be.
+ */
+export function workedOut(fields: Worked[]): {
+  labels: [string, string][];
+  values: Record<string, string>;
+} {
+  const labels: [string, string][] = [];
+  const values: Record<string, string> = {};
+  for (const [name, label, value, written] of fields) {
+    let v: unknown;
+    try {
+      v = value();
+    } catch (error) {
+      // A refusal already made stands; a formula that fails has no value.
+      if (error instanceof Conflict) throw error;
+      v = undefined;
+    }
+    const text =
+      v == null ||
+      v === "" ||
+      (typeof v === "number" && !Number.isFinite(v)) ||
+      (v instanceof Date && Number.isNaN(v.getTime()))
+        ? ""
+        : written(v);
+    if (!text.trim()) throw new Conflict(`no-value:${label}`);
+    labels.push([name, label]);
+    values[name] = text;
+  }
+  return { labels, values };
+}
+
+/** One record in a list mail (docs/design/reports.md §2.2): as a record's own mail shows it. */
+export interface ListRow {
+  title: string;
+  labels: [string, string][];
+  values: Record<string, string>;
+  link?: string;
+}
+
+/**
+ * A list mail's table in plain text: each record's title, its columns on a line, and a link to it.
+ * A column that only repeats the title is left out; with no records, a line that says so.
+ */
+export function listText(rows: ListRow[], columns: string[], total: number, at = base()): string {
+  if (!rows.length) return w.nothingListed;
+  const table = rows
+    .map((row) => {
+      const cells = shownFields(row.labels, row.values, undefined, columns)
+        .filter(([, value]) => value && value !== row.title)
+        .map(([label, value]) => `${label}: ${value}`);
+      return [row.title, cells.join(" · "), linkTo(row.link, at)].filter(Boolean).join("\n");
+    })
+    .join("\n\n");
+  // Past the entry's limit the mail says how many it left out, never a silent cut.
+  return total > rows.length ? `${table}\n\n${w.listedSome(rows.length, total)}` : table;
+}
+
+/** A day ("2026-11-04") as a list mail's {date} writes it. */
+export function dayWords(day: string): string {
+  return dayText(day);
+}
+
+/** Live in the app (live.server.ts), where the app has it: told of each mail queued. */
+const hooks = globalThis as {
+  /** Push's lane in the outbox, and its Send again (push.server.ts). */
+  smithablePushLane?: (now: number) => Promise<number>;
+  smithablePushAgain?: (id: number) => boolean;
+  /** Texts' lane and Send again (sms.server.ts). */
+  smithableSmsLane?: (now: number) => Promise<number>;
+  smithableSmsAgain?: (id: number) => boolean;
+  smithableOnQueued?: (
+    proof: { table: "mail" | "push"; id: number },
+    to: { id?: string | null; email: string },
+    happening: Happening,
+  ) => void;
+};
 
 /**
  * Queues the mail to each recipient with an address, in the change's transaction. The person
@@ -115,15 +259,23 @@ export function queueMail(
     if (!viewer && !person.id) continue;
     if (!own && viewer && (person.id === viewer.id || key === viewer.email.toLowerCase())) continue;
     sent.add(key);
+    // Each recipient's own links: to the sent copy where the texts say {view}, to pay where {pay}.
+    const address = happening.view?.(email);
+    const paying = happening.pay?.(email);
+    const at = (s: string) => {
+      const viewed = address === undefined ? s : s.split(VIEW_MARK).join(address);
+      return paying === undefined ? viewed : viewed.split(PAY_MARK).join(paying);
+    };
     const id = thread ? messageId() : undefined;
-    tx.insert(outgoingMail)
+    const queued = tx
+      .insert(outgoingMail)
       .values({
         entry: happening.entry,
         model: happening.model,
         recordId: happening.record,
         to: email,
-        subject,
-        text,
+        subject: at(subject),
+        text: at(text),
         ...(thread && id
           ? {
               messageId: id,
@@ -133,7 +285,13 @@ export function queueMail(
             }
           : {}),
       })
-      .run();
+      .run() as { lastInsertRowid?: number | bigint } | undefined;
+    if (queued?.lastInsertRowid !== undefined)
+      hooks.smithableOnQueued?.(
+        { table: "mail", id: Number(queued.lastInsertRowid) },
+        { id: person.id, email },
+        happening,
+      );
     if (thread && id) thread.keep(id);
   }
   if (sent.size) sendSoon();
@@ -142,8 +300,9 @@ export function queueMail(
 /** A call to a named target: the record as the API gives it, with what happened and when. */
 export interface Call {
   entry: string;
-  model: string;
-  record: number;
+  /** The record's model and id; none for a custom action's or custom code's call. */
+  model: string | null;
+  record: number | null;
   target: string;
   /** The JSON sent, and signed. */
   body: string;
@@ -190,15 +349,100 @@ export async function refusedAddress(url: string): Promise<string | undefined> {
   return undefined;
 }
 
-let sending = false;
+/**
+ * The outbox's state, one per process: in development a regeneration evaluates this module again,
+ * and two instances must not drain it side by side (each would send the same mail).
+ */
+type Outbox = {
+  sending: boolean; // Retained while a pre-upgrade module may still be draining.
+  mailSending?: boolean;
+  callSending?: boolean;
+  soon?: ReturnType<typeof setTimeout>;
+  timers: ReturnType<typeof setTimeout>[];
+  /**
+   * Rows ("mail:<id>", "call:<id>") whose transport succeeded but whose result RECORD_TRIES writes
+   * could not record: this process does not send them again. A restart forgets this, so such a
+   * row may go once more then; the receiver's Idempotency-Key tells it a repeat.
+   */
+  unrecorded?: Set<string>;
+};
+const everyInstance = globalThis as { smithableOutbox?: Outbox };
+everyInstance.smithableOutbox ??= { sending: false, timers: [] };
+const outbox = everyInstance.smithableOutbox;
 
-/** Sends the mails and calls that are due; one round at a time. */
+/** Sends a bounded batch of each transport; each has its own process-wide guard. */
 export async function sendDue(now = Date.now()): Promise<number> {
-  if (sending) return 0;
-  sending = true;
-  let done = 0;
+  const results = await Promise.allSettled([
+    sendMails(now),
+    drainCalls(now),
+    // Pushes, where the app has them (src/kit/push.server.ts gives its lane when loaded).
+    hooks.smithablePushLane?.(now) ?? Promise.resolve(0),
+    hooks.smithableSmsLane?.(now) ?? Promise.resolve(0),
+  ]);
+  const failure = results.find((r) => r.status === "rejected");
+  if (failure?.status === "rejected") throw failure.reason;
+  return results.reduce((n, r) => n + (r.status === "fulfilled" ? r.value : 0), 0);
+}
+
+async function drainCalls(now: number): Promise<number> {
+  if (outbox.sending || outbox.callSending) return 0;
+  outbox.callSending = true;
   try {
-    done += await sendCalls(now);
+    const result = await sendCalls(now);
+    if (result.more) sendSoon();
+    return result.done;
+  } finally {
+    outbox.callSending = false;
+  }
+}
+
+/** How often a result's write is tried before the row is given up: ten, about three minutes. */
+const RECORD_TRIES = 10;
+
+/**
+ * A known transport result must be recorded before its lane can send again. A database pause
+ * retries only this write, never the already completed external side effect; and never forever.
+ * After RECORD_TRIES: a success that could not be recorded is given up through `failed` (the row
+ * marked failed with the reason, in Activity, and remembered so it is not sent again); without
+ * `failed` (a failure or a wait that could not be recorded) the row stays due, and the next drain
+ * tries the transport again. Either way the lane goes on with the rest.
+ */
+async function recordDelivery(write: () => void, failed?: (why: string) => void): Promise<void> {
+  let delay = 1000;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      write();
+      return;
+    } catch (error) {
+      if (attempt === 1)
+        log.error("An outbox result is waiting for database write access", { error });
+      if (attempt >= RECORD_TRIES) {
+        const why = `The result was not recorded: ${error instanceof Error ? error.message : String(error)}`;
+        if (!failed) {
+          log.error("An outbox result could not be recorded; the row stays due", { error });
+          return;
+        }
+        try {
+          failed(why);
+        } catch (again) {
+          log.error("An outbox result could not be recorded", { error: again });
+        }
+        return;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, delay).unref?.());
+      delay = Math.min(30_000, delay * 2);
+    }
+  }
+}
+
+async function sendMails(now: number): Promise<number> {
+  if (outbox.sending || outbox.mailSending) return 0;
+  outbox.mailSending = true;
+  let done = 0;
+  // More due than one batch: the rest goes at once after this one, not at the next tick.
+  let more = false;
+  try {
+    // Oldest due first, bounded independently of the webhook transport.
     const due = db
       .select()
       .from(outgoingMail)
@@ -209,9 +453,30 @@ export async function sendDue(now = Date.now()): Promise<number> {
           lte(outgoingMail.nextAt, new Date(now)),
         ),
       )
+      .orderBy(outgoingMail.nextAt)
+      .limit(BATCH)
       .all();
+    more = due.length === BATCH;
     for (const mail of due) {
-      const about = { model: mail.model, record: mail.recordId };
+      if (outbox.unrecorded?.has(`mail:${mail.id}`)) continue;
+      const about = { model: mail.model ?? undefined, record: mail.recordId ?? undefined };
+      // A mail sent whose result cannot be recorded: not sent again by this process, and failed
+      // with the reason in Activity.
+      const giveUp = (why: string) => {
+        outbox.unrecorded ??= new Set();
+        outbox.unrecorded.add(`mail:${mail.id}`);
+        db.transaction((tx) => {
+          tx.update(outgoingMail)
+            .set({ failedAt: new Date(), error: why })
+            .where(eq(outgoingMail.id, mail.id))
+            .run();
+          audit(tx, null, {
+            action: "mail not sent",
+            ...about,
+            details: { outgoing: mail.entry, email: mail.to, mail: mail.id, error: why },
+          });
+        });
+      };
       try {
         await sendMail({
           to: mail.to,
@@ -222,55 +487,73 @@ export async function sendDue(now = Date.now()): Promise<number> {
           ...(mail.references ? { references: mail.references } : {}),
           ...(mail.replyTo ? { replyTo: mail.replyTo } : {}),
         });
-        db.transaction((tx) => {
-          tx.update(outgoingMail)
-            .set({ sentAt: new Date(), tries: mail.tries + 1 })
-            .where(eq(outgoingMail.id, mail.id))
-            .run();
-          audit(tx, null, {
-            // The preview, like an app without mail settings, keeps its mail in the outbox.
-            action: mailConfigured()
-              ? "mailed"
-              : import.meta.env.DEV
-                ? "kept in the preview"
-                : "kept in the outbox",
-            ...about,
-            details: { outgoing: mail.entry, email: mail.to },
-          });
-        });
+        await recordDelivery(
+          () =>
+            db.transaction((tx) => {
+              // Delivered, the row no longer needs a working link; kept in the outbox, it is the
+              // only copy and keeps it.
+              tx.update(outgoingMail)
+                .set({
+                  sentAt: new Date(),
+                  tries: mail.tries + 1,
+                  ...(mailConfigured() ? { text: withoutTokens(mail.text) } : {}),
+                })
+                .where(eq(outgoingMail.id, mail.id))
+                .run();
+              audit(tx, null, {
+                // The preview, like an app without mail settings, keeps its mail in the outbox.
+                action: mailConfigured()
+                  ? "mailed"
+                  : import.meta.env.DEV
+                    ? "kept in the preview"
+                    : "kept in the outbox",
+                ...about,
+                details: { outgoing: mail.entry, email: mail.to },
+              });
+            }),
+          giveUp,
+        );
         done++;
       } catch (error) {
         const tries = mail.tries + 1;
         const why = error instanceof Error ? error.message : String(error);
         const late = now - mail.createdAt.getTime() >= DAY;
-        db.transaction((tx) => {
-          tx.update(outgoingMail)
-            .set(
-              late
-                ? { tries, error: why, failedAt: new Date() }
-                : { tries, error: why, nextAt: new Date(now + pauseAfter(tries)) },
-            )
-            .where(eq(outgoingMail.id, mail.id))
-            .run();
-          if (late)
-            audit(tx, null, {
-              action: "mail not sent",
-              ...about,
-              details: { outgoing: mail.entry, email: mail.to, mail: mail.id, error: why },
-            });
-        });
+        await recordDelivery(() =>
+          db.transaction((tx) => {
+            tx.update(outgoingMail)
+              .set(
+                late
+                  ? { tries, error: why, failedAt: new Date() }
+                  : { tries, error: why, nextAt: new Date(now + pauseAfter(tries)) },
+              )
+              .where(eq(outgoingMail.id, mail.id))
+              .run();
+            if (late)
+              audit(tx, null, {
+                action: "mail not sent",
+                ...about,
+                details: { outgoing: mail.entry, email: mail.to, mail: mail.id, error: why },
+              });
+          }),
+        );
         log.warn("A mail could not be sent", { mail: mail.id, tries, error: why });
       }
     }
   } finally {
-    sending = false;
+    outbox.mailSending = false;
   }
+  if (more) sendSoon();
   return done;
 }
 
+/** How many mails, and then calls, one turn of the outbox takes. */
+const BATCH = 50;
+
 /** Sends what is due once the change that queued it is done, outside its request. */
-function sendSoon() {
-  setTimeout(() => {
+export function sendSoon() {
+  if (outbox.soon) return;
+  outbox.soon = setTimeout(() => {
+    outbox.soon = undefined;
     outsideTrace(() => {
       sendDue().catch((error) => log.error("The outbox could not be sent", { error }));
     });
@@ -278,7 +561,7 @@ function sendSoon() {
 }
 
 /** Sends the calls that are due, signed; a target without its settings waits for them. */
-async function sendCalls(now: number): Promise<number> {
+async function sendCalls(now: number): Promise<{ done: number; more: boolean }> {
   let done = 0;
   const due = db
     .select()
@@ -290,27 +573,58 @@ async function sendCalls(now: number): Promise<number> {
         lte(outgoingCall.nextAt, new Date(now)),
       ),
     )
+    .orderBy(outgoingCall.nextAt)
+    .limit(BATCH)
     .all();
   for (const call of due) {
+    if (outbox.unrecorded?.has(`call:${call.id}`)) continue;
     const settings = targetSettings(call.target);
     const url = process.env[settings.url];
     const secret = process.env[settings.secret];
-    const about = { model: call.model, record: call.recordId };
+    const about = { model: call.model ?? undefined, record: call.recordId ?? undefined };
+    // A call made whose result cannot be recorded: not made again by this process, and failed
+    // with the reason in Activity.
+    const giveUp = (why: string) => {
+      outbox.unrecorded ??= new Set();
+      outbox.unrecorded.add(`call:${call.id}`);
+      db.transaction((tx) => {
+        tx.update(outgoingCall)
+          .set({ failedAt: new Date(), error: why })
+          .where(eq(outgoingCall.id, call.id))
+          .run();
+        audit(tx, null, {
+          action: "call not made",
+          ...about,
+          details: { outgoing: call.entry, target: call.target, call: call.id, error: why },
+        });
+      });
+    };
     if (!url || !secret) {
       // The preview has no addresses for its connections (and no internet): the call is
       // skipped, once, and Activity says so. A published app waits for the settings instead.
       if (import.meta.env.DEV)
-        db.transaction((tx) => {
-          tx.update(outgoingCall)
-            .set({ failedAt: new Date(), error: "skipped in the preview" })
+        await recordDelivery(() =>
+          db.transaction((tx) => {
+            tx.update(outgoingCall)
+              .set({ failedAt: new Date(), error: "skipped in the preview" })
+              .where(eq(outgoingCall.id, call.id))
+              .run();
+            audit(tx, null, {
+              action: "skipped in the preview",
+              ...about,
+              details: { outgoing: call.entry, target: call.target },
+            });
+          }),
+        );
+      // Wait for configuration without repeatedly filling the due batch.
+      else
+        await recordDelivery(() =>
+          db
+            .update(outgoingCall)
+            .set({ nextAt: new Date(now + 10 * MINUTE) })
             .where(eq(outgoingCall.id, call.id))
-            .run();
-          audit(tx, null, {
-            action: "skipped in the preview",
-            ...about,
-            details: { outgoing: call.entry, target: call.target },
-          });
-        });
+            .run(),
+        );
       continue;
     }
     let status: number | undefined;
@@ -330,17 +644,21 @@ async function sendCalls(now: number): Promise<number> {
         call.body,
       );
       if (status < 200 || status >= 300) throw new Error(`${call.target} answered ${status}.`);
-      db.transaction((tx) => {
-        tx.update(outgoingCall)
-          .set({ sentAt: new Date(), tries: call.tries + 1, status })
-          .where(eq(outgoingCall.id, call.id))
-          .run();
-        audit(tx, null, {
-          action: "called",
-          ...about,
-          details: { outgoing: call.entry, target: call.target, status },
-        });
-      });
+      await recordDelivery(
+        () =>
+          db.transaction((tx) => {
+            tx.update(outgoingCall)
+              .set({ sentAt: new Date(), tries: call.tries + 1, status })
+              .where(eq(outgoingCall.id, call.id))
+              .run();
+            audit(tx, null, {
+              action: "called",
+              ...about,
+              details: { outgoing: call.entry, target: call.target, status },
+            });
+          }),
+        giveUp,
+      );
       done++;
     } catch (error) {
       const tries = call.tries + 1;
@@ -360,22 +678,24 @@ async function sendCalls(now: number): Promise<number> {
                 : String(error);
       const pause = refused === 407 ? MINUTE : refused === 429 ? 10 * MINUTE : pauseAfter(tries);
       const late = now - call.createdAt.getTime() >= DAY;
-      db.transaction((tx) => {
-        tx.update(outgoingCall)
-          .set(
-            late
-              ? { tries, status, error: why, failedAt: new Date() }
-              : { tries, status, error: why, nextAt: new Date(now + pause) },
-          )
-          .where(eq(outgoingCall.id, call.id))
-          .run();
-        if (late)
-          audit(tx, null, {
-            action: "call not made",
-            ...about,
-            details: { outgoing: call.entry, target: call.target, call: call.id, error: why },
-          });
-      });
+      await recordDelivery(() =>
+        db.transaction((tx) => {
+          tx.update(outgoingCall)
+            .set(
+              late
+                ? { tries, status, error: why, failedAt: new Date() }
+                : { tries, status, error: why, nextAt: new Date(now + pause) },
+            )
+            .where(eq(outgoingCall.id, call.id))
+            .run();
+          if (late)
+            audit(tx, null, {
+              action: "call not made",
+              ...about,
+              details: { outgoing: call.entry, target: call.target, call: call.id, error: why },
+            });
+        }),
+      );
       log.warn("A call could not be made", {
         call: call.id,
         target: call.target,
@@ -384,15 +704,26 @@ async function sendCalls(now: number): Promise<number> {
       });
     }
   }
-  return done;
+  return { done, more: due.length === BATCH };
 }
 
 /**
  * "Send again" on a mail or call that was given up (administrators): tried again from now, for
  * a day.
  */
-export function sendAgain(viewer: Viewer | null, again: { mail: number } | { call: number }): void {
+export function sendAgain(
+  viewer: Viewer | null,
+  again: { mail: number } | { call: number } | { push: number } | { sms: number },
+): void {
   if (viewer?.role !== "admin") throw new AccessDenied(viewer !== null);
+  if ("push" in again) {
+    if (hooks.smithablePushAgain?.(again.push)) sendSoon();
+    return;
+  }
+  if ("sms" in again) {
+    if (hooks.smithableSmsAgain?.(again.sms)) sendSoon();
+    return;
+  }
   const fresh = {
     failedAt: null,
     error: null,
@@ -415,8 +746,12 @@ export function sendAgain(viewer: Viewer | null, again: { mail: number } | { cal
   if (changed.changes) sendSoon();
 }
 
-// What was queued before a restart goes out after it; then every minute, for the retries.
+// What was queued before a restart goes out after it; then every minute, for the retries. A
+// module evaluated again replaces the timers of the one before, never adds to them.
 if (import.meta.env.SSR) {
-  setTimeout(sendSoon, 5_000).unref?.();
-  setInterval(sendSoon, MINUTE).unref?.();
+  for (const timer of outbox.timers) clearTimeout(timer);
+  if (outbox.soon) clearTimeout(outbox.soon);
+  outbox.soon = undefined;
+  outbox.timers = [setTimeout(sendSoon, 5_000), setInterval(sendSoon, MINUTE)];
+  for (const timer of outbox.timers) timer.unref?.();
 }

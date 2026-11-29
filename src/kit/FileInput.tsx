@@ -5,6 +5,7 @@
 import { ChevronDown, ChevronUp, FilePlus, FileText, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
+import { versioned } from "./file-address";
 import { fileSize } from "./format";
 import type { FieldControlProps } from "./model";
 import { w } from "./words";
@@ -64,6 +65,10 @@ export function FileInput({
   onChange,
   model,
   field,
+  // Not for the DOM.
+  values: _values,
+  set: _set,
+  timeZone: _timeZone,
   ...aria
 }: FieldControlProps & { model: string; field: string }) {
   const current = parse(value);
@@ -86,7 +91,7 @@ export function FileInput({
   }
   const href =
     current && record !== undefined && current.file === saved
-      ? `/files/${model}/${record}/${field}`
+      ? versioned(`/files/${model}/${record}/${field}`, current)
       : undefined;
   return (
     <div className="space-y-2" {...aria}>
@@ -153,6 +158,10 @@ export function FilesInput({
   model,
   field,
   max,
+  // Not for the DOM.
+  values: _values,
+  set: _set,
+  timeZone: _timeZone,
   ...aria
 }: FieldControlProps & { model: string; field: string; max: number }) {
   const files = parseList(value);
@@ -197,7 +206,7 @@ export function FilesInput({
                   value={f}
                   href={
                     at !== undefined && record !== undefined
-                      ? `/files/${model}/${record}/${field}/${at}`
+                      ? versioned(`/files/${model}/${record}/${field}/${at}`, f)
                       : undefined
                   }
                 />

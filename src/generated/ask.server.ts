@@ -4,8 +4,12 @@
 // answers a question as the signed-in person: the wording rules first, then the host's model
 // (visitors: the rules only). Every call goes through the data functions, as a page's do.
 import { AccessDenied, type Viewer } from "#/kit/access";
-import type { AskKind } from "#/kit/ask";
+import type { AskFilter, AskKind, Turn } from "#/kit/ask";
+import type { ModelUi } from "#/kit/model";
 import { type Answer, answer, hostModel } from "#/kit/assistant.server";
+import { app as appUi } from "#/generated/app";
+import { count, LIMITS } from "#/kit/limit";
+import { w } from "#/kit/words";
 import { BadInput, NotFound } from "#/kit/refusal";
 import { NoSuchValue, nearest } from "#/kit/where";
 import type { Offer } from "#/kit/tools";
@@ -16,7 +20,14 @@ import { sessionData } from "./session.server";
 import { bookingData } from "./booking.server";
 import { postData } from "./post.server";
 import { messageData } from "./message.server";
-
+import { bookingUi } from "./booking";
+import { classTypeUi } from "./class-type";
+import { instructorUi } from "./instructor";
+import { messageUi } from "./message";
+import { postUi } from "./post";
+import { sessionUi } from "./session";
+import { runPublish } from "./actions/publish.server";
+import { instantOf, isoIn } from "#/kit/zoned";
 import { classTypeSchema } from "#/generated/class-type.schema";
 import { instructorSchema } from "#/generated/instructor.schema";
 import { sessionSchema } from "#/generated/session.schema";
@@ -24,14 +35,40 @@ import { bookingSchema } from "#/generated/booking.schema";
 import { postSchema } from "#/generated/post.schema";
 import { messageSchema } from "#/generated/message.schema";
 
+/** A stored moment as the API gives it: with Europe/Mariehamn's offset, and its milliseconds when it has any. */
+export function momentOut(v: unknown): string | null {
+  if (!(v instanceof Date)) return (v as string | null) ?? null;
+  const text = isoIn(v, "Europe/Mariehamn");
+  const ms = v.getUTCMilliseconds();
+  return ms ? `${text.slice(0, -6)}.${String(ms).padStart(3, "0")}${text.slice(-6)}` : text;
+}
 const whole = (v: unknown, field: string) => {
   if (Number.isInteger(v)) return v as number;
   throw new BadInput(`"${field}" must be a record's id, a whole number.`);
 };
+const userId = (v: unknown, field: string) => {
+  if (typeof v === "string" && v.length > 0) return v;
+  throw new BadInput(`"${field}" must be a user's id, a nonempty text.`);
+};
+/**
+ * An ISO date and time, on a day the calendar has (JavaScript would roll 30 February over); one
+ * without an offset is a wall time in the app's zone, seconds kept.
+ */
 const moment = (v: unknown, field: string) => {
-  const d = typeof v === "string" ? new Date(v) : undefined;
+  const parts =
+    typeof v === "string"
+      ? /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/.exec(v)
+      : null;
+  const at = parts ? Date.parse(parts[2] ? parts[0] : `${parts[0]}Z`) : Number.NaN;
+  const day = parts ? Date.parse(`${parts[1]}T00:00:00Z`) : Number.NaN;
+  const d =
+    !parts || !Number.isFinite(at) || !Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== parts[1]
+      ? undefined
+      : parts[2]
+        ? new Date(at)
+        : new Date(instantOf(parts[0], "Europe/Mariehamn").getTime() + at - Date.parse(`${parts[0].slice(0, 16)}:00Z`));
   if (d && !Number.isNaN(d.getTime())) return d;
-  throw new BadInput(`"${field}" must be a date and time, like "2026-10-04T09:30:00Z".`);
+  throw new BadInput(`"${field}" must be a date and time, like "2026-10-04T09:30" (in Europe/Mariehamn) or "2026-10-04T09:30:00Z".`);
 };
 
 /** The body as an object of known fields, or a refusal naming the first unknown one. */
@@ -50,8 +87,8 @@ export function classTypeToApi(row: Record<string, any>) {
     summary: row.summary ?? null,
     level: row.level ?? null,
     durationMinutes: row.durationMinutes ?? null,
-    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
-    updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : row.updatedAt,
+    createdAt: momentOut(row.createdAt),
+    updatedAt: momentOut(row.updatedAt),
   };
 }
 
@@ -74,7 +111,13 @@ export function classTypeFromApi(body: unknown, current?: Record<string, unknown
         values.durationMinutes = v;
         break;
     }
-  return classTypeSchema.parse(values);
+  // Checked whole, as a form is; a change then writes only what it changes, so a field another
+  // change set meanwhile is not written back from the row read before it (T821 #6).
+  const checked = classTypeSchema.parse(values) as Record<string, unknown>;
+  if (!current) return checked;
+  return Object.fromEntries(
+    Object.entries(checked).filter(([k]) => !(k in current) || !Object.is(values[k], current[k])),
+  );
 }
 
 /** A instructor as the API gives it. */
@@ -83,8 +126,8 @@ export function instructorToApi(row: Record<string, any>) {
     id: row.id as number,
     name: row.name ?? null,
     bio: row.bio ?? null,
-    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
-    updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : row.updatedAt,
+    createdAt: momentOut(row.createdAt),
+    updatedAt: momentOut(row.updatedAt),
   };
 }
 
@@ -101,7 +144,13 @@ export function instructorFromApi(body: unknown, current?: Record<string, unknow
         values.bio = v;
         break;
     }
-  return instructorSchema.parse(values);
+  // Checked whole, as a form is; a change then writes only what it changes, so a field another
+  // change set meanwhile is not written back from the row read before it (T821 #6).
+  const checked = instructorSchema.parse(values) as Record<string, unknown>;
+  if (!current) return checked;
+  return Object.fromEntries(
+    Object.entries(checked).filter(([k]) => !(k in current) || !Object.is(values[k], current[k])),
+  );
 }
 
 /** A session as the API gives it. */
@@ -110,11 +159,11 @@ export function sessionToApi(row: Record<string, any>) {
     id: row.id as number,
     classType: row.classTypeId ?? null,
     instructor: row.instructorId ?? null,
-    startsAt: row.startsAt instanceof Date ? row.startsAt.toISOString() : (row.startsAt ?? null),
+    startsAt: momentOut(row.startsAt),
     capacity: row.capacity ?? null,
     placesLeft: row.placesLeft ?? null,
-    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
-    updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : row.updatedAt,
+    createdAt: momentOut(row.createdAt),
+    updatedAt: momentOut(row.updatedAt),
   };
 }
 
@@ -137,7 +186,13 @@ export function sessionFromApi(body: unknown, current?: Record<string, unknown>)
         values.capacity = v;
         break;
     }
-  return sessionSchema.parse(values);
+  // Checked whole, as a form is; a change then writes only what it changes, so a field another
+  // change set meanwhile is not written back from the row read before it (T821 #6).
+  const checked = sessionSchema.parse(values) as Record<string, unknown>;
+  if (!current) return checked;
+  return Object.fromEntries(
+    Object.entries(checked).filter(([k]) => !(k in current) || !Object.is(values[k], current[k])),
+  );
 }
 
 /** A booking as the API gives it. */
@@ -145,22 +200,32 @@ export function bookingToApi(row: Record<string, any>) {
   return {
     id: row.id as number,
     session: row.sessionId ?? null,
-    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
-    updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : row.updatedAt,
+    attendee: row.attendeeId ?? null,
+    createdAt: momentOut(row.createdAt),
+    updatedAt: momentOut(row.updatedAt),
   };
 }
 
 /** A booking's values from a body: all of them, or a change to `current`. */
 export function bookingFromApi(body: unknown, current?: Record<string, unknown>) {
-  const given = fieldsOf(body, ["session"]);
+  const given = fieldsOf(body, ["session", "attendee"]);
   const values: Record<string, unknown> = { ...current };
   for (const [key, v] of Object.entries(given))
     switch (key) {
       case "session":
         values.sessionId = v === null ? null : whole(v, "session");
         break;
+      case "attendee":
+        values.attendeeId = v === null ? null : userId(v, "attendee");
+        break;
     }
-  return bookingSchema.parse(values);
+  // Checked whole, as a form is; a change then writes only what it changes, so a field another
+  // change set meanwhile is not written back from the row read before it (T821 #6).
+  const checked = bookingSchema.parse(values) as Record<string, unknown>;
+  if (!current) return checked;
+  return Object.fromEntries(
+    Object.entries(checked).filter(([k]) => !(k in current) || !Object.is(values[k], current[k])),
+  );
 }
 
 /** A post as the API gives it. */
@@ -173,8 +238,8 @@ export function postToApi(row: Record<string, any>) {
     body: row.body ?? null,
     publishedOn: row.publishedOn ?? null,
     status: row.status ?? null,
-    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
-    updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : row.updatedAt,
+    createdAt: momentOut(row.createdAt),
+    updatedAt: momentOut(row.updatedAt),
   };
 }
 
@@ -203,7 +268,13 @@ export function postFromApi(body: unknown, current?: Record<string, unknown>) {
         values.status = v;
         break;
     }
-  return postSchema.parse(values);
+  // Checked whole, as a form is; a change then writes only what it changes, so a field another
+  // change set meanwhile is not written back from the row read before it (T821 #6).
+  const checked = postSchema.parse(values) as Record<string, unknown>;
+  if (!current) return checked;
+  return Object.fromEntries(
+    Object.entries(checked).filter(([k]) => !(k in current) || !Object.is(values[k], current[k])),
+  );
 }
 
 /** A message as the API gives it. */
@@ -213,8 +284,8 @@ export function messageToApi(row: Record<string, any>) {
     name: row.name ?? null,
     email: row.email ?? null,
     message: row.message ?? null,
-    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
-    updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : row.updatedAt,
+    createdAt: momentOut(row.createdAt),
+    updatedAt: momentOut(row.updatedAt),
   };
 }
 
@@ -234,7 +305,13 @@ export function messageFromApi(body: unknown, current?: Record<string, unknown>)
         values.message = v;
         break;
     }
-  return messageSchema.parse(values);
+  // Checked whole, as a form is; a change then writes only what it changes, so a field another
+  // change set meanwhile is not written back from the row read before it (T821 #6).
+  const checked = messageSchema.parse(values) as Record<string, unknown>;
+  if (!current) return checked;
+  return Object.fromEntries(
+    Object.entries(checked).filter(([k]) => !(k in current) || !Object.is(values[k], current[k])),
+  );
 }
 
 /**
@@ -243,11 +320,11 @@ export function messageFromApi(body: unknown, current?: Record<string, unknown>)
  */
 const OFFERS: Record<string, Offer & { describe: Record<string, string> }> = {
   "admin": {
-    "summary": "Stillwater Yoga: Class schedule and online booking for a small yoga studio.\nClassType (class types): name*, summary, level* (beginner | allLevels | advanced), durationMinutes* (number). Title: name.\nInstructor (instructors): name*, bio, portrait (picture). Title: name.\nSession (sessions): classType* -> ClassType, instructor* -> Instructor, startsAt* (datetime), capacity* (number), placesLeft (number, computed). Title: id.\nBooking (bookings): session* -> Session. Title: id.\nPost (posts): title*, address, summary, cover (picture), body*, publishedOn (date), status* (draft | published). Title: title.\nMessage (messages): name*, email*, message*. Title: name.\n* required. You act as someone with the role admin.\nAnswer with what a tool returned; a number, a name or \"none\" you did not get from a tool is not an answer.",
+    "summary": "Stillwater Yoga: Class schedule and online booking for a small yoga studio.\nClassType (class types): name*, summary, level* (beginner | allLevels | advanced), durationMinutes* (number). Title: name.\nInstructor (instructors): name*, bio, portrait (picture). Title: name.\nSession (sessions): classType* -> ClassType, instructor* -> Instructor, startsAt* (datetime), capacity* (number), placesLeft (number, computed). Title: id.\nBooking (bookings): session* -> Session, attendee -> User. Title: id.\nPost (posts): title*, address, summary, cover (picture), body*, publishedOn (date), status* (draft | published). Title: title.\nMessage (messages): name*, email*, message*. Title: name.\nTimes are in Europe/Mariehamn: one without an offset, like 2026-10-04T09:30, is read there, and times come back with its offset.\n* required. You act as someone with the role admin.\nAnswer with what a tool returned; a number, a name or \"none\" you did not get from a tool is not an answer.",
     "tools": [
       {
         "name": "find",
-        "description": "Records of one kind the caller may read, newest first, as {columns, rows, total}. Ask only for the fields needed; id and title always come.",
+        "description": "Records of one kind the caller may read, last added first (sort by a date for the newest by it), as {columns, rows, total}. Ask only for the fields needed; id and title always come.",
         "inputSchema": {
           "type": "object",
           "required": [
@@ -406,17 +483,186 @@ const OFFERS: Record<string, Offer & { describe: Record<string, string> }> = {
       "ClassType": "ClassType: A kind of class the studio offers, such as Vinyasa, Yin, Hatha or Foundations.\nFields:\n- name*: Name.\n- summary: Summary.\n- level* (beginner | allLevels | advanced): Level. Values: beginner = Beginner, allLevels = All levels, advanced = Advanced. Starts as allLevels.\n- durationMinutes* (number): Duration minutes. Starts as 60.",
       "Instructor": "Instructor\nFields:\n- name*: Name.\n- bio: Bio.\n- portrait (picture): Portrait.",
       "Session": "Session: One scheduled occurrence of a class.\nFields:\n- classType* -> ClassType: Class type.\n- instructor* -> Instructor: Instructor.\n- startsAt* (datetime): Starts at.\n- capacity* (number): Capacity. Starts as 12.\n- placesLeft (number, computed): Places left.",
-      "Booking": "Booking: A member's place in a session.\nFields:\n- session* -> Session: Session. Unique.",
+      "Booking": "Booking: A member's place in a session.\nFields:\n- session* -> Session: Session. Unique.\n- attendee -> User: Attendee.\nA record belongs to its attendee.",
+      "Post": "Post: News and articles on the studio's blog.\nFields:\n- title*: Title.\n- address: Address. Unique.\n- summary: Summary.\n- cover (picture): Cover.\n- body*: Body.\n- publishedOn (date): Published on.\n- status* (draft | published): Status. Starts as draft.",
+      "Message": "Message: A question a visitor sends from the contact form on the home page.\nFields:\n- name*: Name.\n- email*: Email.\n- message*: Message."
+    }
+  },
+  "staff": {
+    "summary": "Stillwater Yoga: Class schedule and online booking for a small yoga studio.\nClassType (class types): name*, summary, level* (beginner | allLevels | advanced), durationMinutes* (number). Title: name.\nInstructor (instructors): name*, bio, portrait (picture). Title: name.\nSession (sessions): classType* -> ClassType, instructor* -> Instructor, startsAt* (datetime), capacity* (number), placesLeft (number, computed). Title: id.\nBooking (bookings): session* -> Session, attendee -> User. Title: id.\nPost (posts): title*, address, summary, cover (picture), body*, publishedOn (date), status* (draft | published). Title: title.\nMessage (messages): name*, email*, message*. Title: name.\nTimes are in Europe/Mariehamn: one without an offset, like 2026-10-04T09:30, is read there, and times come back with its offset.\n* required. You act as someone with the role staff.\nAnswer with what a tool returned; a number, a name or \"none\" you did not get from a tool is not an answer.",
+    "tools": [
+      {
+        "name": "find",
+        "description": "Records of one kind the caller may read, last added first (sort by a date for the newest by it), as {columns, rows, total}. Ask only for the fields needed; id and title always come.",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "ClassType",
+                "Instructor",
+                "Session",
+                "Booking",
+                "Post",
+                "Message"
+              ]
+            },
+            "where": {
+              "type": "object",
+              "description": "Field values to match, e.g. {\"status\":\"open\"}; a list means any of them; a number or date takes {\"from\":…,\"to\":…}; a reference takes an id or the record's title (\"me\" for a user); {\"mine\":true} is the caller's own records."
+            },
+            "search": {
+              "type": "string",
+              "description": "Words to look for in the records' texts."
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "sort": {
+              "type": "string",
+              "description": "A field; \"-field\" for the largest first."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 10
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false
+        }
+      },
+      {
+        "name": "measure",
+        "description": "A number worked out by the app, never by reading rows: how many records, or the sum, average, min or max of a number field, optionally per value of a field or per month of a date. A min or max names the record that holds it; per reference, each group carries its title, the largest first.",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "ClassType",
+                "Instructor",
+                "Session",
+                "Booking",
+                "Post",
+                "Message"
+              ]
+            },
+            "of": {
+              "type": "string",
+              "description": "count (the default), or \"sum total\", \"average total\", \"min …\", \"max …\"."
+            },
+            "where": {
+              "type": "object",
+              "description": "Field values to match, e.g. {\"status\":\"open\"}; a list means any of them; a number or date takes {\"from\":…,\"to\":…}; a reference takes an id or the record's title (\"me\" for a user); {\"mine\":true} is the caller's own records."
+            },
+            "search": {
+              "type": "string",
+              "description": "Words to look for in the records' texts."
+            },
+            "by": {
+              "type": "string",
+              "description": "A choice, yes/no, reference or date field."
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false
+        }
+      },
+      {
+        "name": "read",
+        "description": "One record with all its fields.",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "kind",
+            "id"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "ClassType",
+                "Instructor",
+                "Session",
+                "Booking",
+                "Post",
+                "Message"
+              ]
+            },
+            "id": {
+              "type": "integer"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false
+        }
+      },
+      {
+        "name": "describe",
+        "description": "What a kind of record means: its fields, rules and actions in full. Only when the summary is not enough.",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "ClassType",
+                "Instructor",
+                "Session",
+                "Booking",
+                "Post",
+                "Message"
+              ]
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false
+        }
+      }
+    ],
+    "describe": {
+      "ClassType": "ClassType: A kind of class the studio offers, such as Vinyasa, Yin, Hatha or Foundations.\nFields:\n- name*: Name.\n- summary: Summary.\n- level* (beginner | allLevels | advanced): Level. Values: beginner = Beginner, allLevels = All levels, advanced = Advanced. Starts as allLevels.\n- durationMinutes* (number): Duration minutes. Starts as 60.",
+      "Instructor": "Instructor\nFields:\n- name*: Name.\n- bio: Bio.\n- portrait (picture): Portrait.",
+      "Session": "Session: One scheduled occurrence of a class.\nFields:\n- classType* -> ClassType: Class type.\n- instructor* -> Instructor: Instructor.\n- startsAt* (datetime): Starts at.\n- capacity* (number): Capacity. Starts as 12.\n- placesLeft (number, computed): Places left.",
+      "Booking": "Booking: A member's place in a session.\nFields:\n- session* -> Session: Session. Unique.\n- attendee -> User: Attendee.\nA record belongs to its attendee.",
       "Post": "Post: News and articles on the studio's blog.\nFields:\n- title*: Title.\n- address: Address. Unique.\n- summary: Summary.\n- cover (picture): Cover.\n- body*: Body.\n- publishedOn (date): Published on.\n- status* (draft | published): Status. Starts as draft.",
       "Message": "Message: A question a visitor sends from the contact form on the home page.\nFields:\n- name*: Name.\n- email*: Email.\n- message*: Message."
     }
   },
   "member": {
-    "summary": "Stillwater Yoga: Class schedule and online booking for a small yoga studio.\nClassType (class types): name*, summary, level* (beginner | allLevels | advanced), durationMinutes* (number). Title: name.\nInstructor (instructors): name*, bio, portrait (picture). Title: name.\nSession (sessions): classType* -> ClassType, instructor* -> Instructor, startsAt* (datetime), capacity* (number), placesLeft (number, computed). Title: id.\nBooking (bookings): session* -> Session. Title: id.\nPost (posts): title*, address, summary, cover (picture), body*, publishedOn (date), status* (draft | published). Title: title.\nMessage (messages): name*, email*, message*. Title: name.\n* required. You act as someone with the role member.\nAnswer with what a tool returned; a number, a name or \"none\" you did not get from a tool is not an answer.",
+    "summary": "Stillwater Yoga: Class schedule and online booking for a small yoga studio.\nClassType (class types): name*, summary, level* (beginner | allLevels | advanced), durationMinutes* (number). Title: name.\nInstructor (instructors): name*, bio, portrait (picture). Title: name.\nSession (sessions): classType* -> ClassType, instructor* -> Instructor, startsAt* (datetime), capacity* (number), placesLeft (number, computed). Title: id.\nBooking (bookings): session* -> Session, attendee -> User. Title: id.\nPost (posts): title*, address, summary, cover (picture), body*, publishedOn (date), status* (draft | published). Title: title.\nMessage (messages): name*, email*, message*. Title: name.\nTimes are in Europe/Mariehamn: one without an offset, like 2026-10-04T09:30, is read there, and times come back with its offset.\n* required. You act as someone with the role member.\nAnswer with what a tool returned; a number, a name or \"none\" you did not get from a tool is not an answer.",
     "tools": [
       {
         "name": "find",
-        "description": "Records of one kind the caller may read, newest first, as {columns, rows, total}. Ask only for the fields needed; id and title always come.",
+        "description": "Records of one kind the caller may read, last added first (sort by a date for the newest by it), as {columns, rows, total}. Ask only for the fields needed; id and title always come.",
         "inputSchema": {
           "type": "object",
           "required": [
@@ -575,7 +821,7 @@ const OFFERS: Record<string, Offer & { describe: Record<string, string> }> = {
       "ClassType": "ClassType: A kind of class the studio offers, such as Vinyasa, Yin, Hatha or Foundations.\nFields:\n- name*: Name.\n- summary: Summary.\n- level* (beginner | allLevels | advanced): Level. Values: beginner = Beginner, allLevels = All levels, advanced = Advanced. Starts as allLevels.\n- durationMinutes* (number): Duration minutes. Starts as 60.",
       "Instructor": "Instructor\nFields:\n- name*: Name.\n- bio: Bio.\n- portrait (picture): Portrait.",
       "Session": "Session: One scheduled occurrence of a class.\nFields:\n- classType* -> ClassType: Class type.\n- instructor* -> Instructor: Instructor.\n- startsAt* (datetime): Starts at.\n- capacity* (number): Capacity. Starts as 12.\n- placesLeft (number, computed): Places left.",
-      "Booking": "Booking: A member's place in a session.\nFields:\n- session* -> Session: Session. Unique.",
+      "Booking": "Booking: A member's place in a session.\nFields:\n- session* -> Session: Session. Unique.\n- attendee -> User: Attendee.\nA record belongs to its attendee.",
       "Post": "Post: News and articles on the studio's blog.\nFields:\n- title*: Title.\n- address: Address. Unique.\n- summary: Summary.\n- cover (picture): Cover.\n- body*: Body.\n- publishedOn (date): Published on.\n- status* (draft | published): Status. Starts as draft.",
       "Message": "Message: A question a visitor sends from the contact form on the home page.\nFields:\n- name*: Name.\n- email*: Email.\n- message*: Message."
     }
@@ -592,15 +838,15 @@ export function offerFor(viewer: Viewer | null): Offer & { describe: Record<stri
 const KINDS = {
   ClassType: { data: classTypeData, toApi: classTypeToApi, fromApi: classTypeFromApi, title: "name", refs: {}, searched: ["name","summary"], lists: {"sessions":{"kind":"Session","ref":"classType"}} as Record<string, { kind: string; ref: string }>, label: "class type", named: (viewer: Viewer | null, text: string) => classTypeData.named(viewer, text) },
   Instructor: { data: instructorData, toApi: instructorToApi, fromApi: instructorFromApi, title: "name", refs: {}, searched: ["name","bio"], lists: {"sessions":{"kind":"Session","ref":"instructor"}} as Record<string, { kind: string; ref: string }>, label: "instructor", named: (viewer: Viewer | null, text: string) => instructorData.named(viewer, text) },
-  Session: { data: sessionData, toApi: sessionToApi, fromApi: sessionFromApi, title: "id", refs: {"classType":"name","instructor":"name"}, searched: [], lists: {"bookings":{"kind":"Booking","ref":"session"}} as Record<string, { kind: string; ref: string }>, label: "session", named: undefined },
-  Booking: { data: bookingData, toApi: bookingToApi, fromApi: bookingFromApi, title: "id", refs: {"session":"id"}, searched: [], lists: {} as Record<string, { kind: string; ref: string }>, label: "booking", named: undefined },
+  Session: { data: sessionData, toApi: sessionToApi, fromApi: sessionFromApi, title: "$name", refs: {"classType":"name","instructor":"name"}, searched: [], lists: {"bookings":{"kind":"Booking","ref":"session"}} as Record<string, { kind: string; ref: string }>, label: "session", named: undefined },
+  Booking: { data: bookingData, toApi: bookingToApi, fromApi: bookingFromApi, title: "$name", refs: {"session":"$name","attendee":"name"}, searched: [], lists: {} as Record<string, { kind: string; ref: string }>, label: "booking", named: undefined },
   Post: { data: postData, toApi: postToApi, fromApi: postFromApi, title: "title", refs: {}, searched: ["title","address","summary","body"], lists: {} as Record<string, { kind: string; ref: string }>, label: "post", named: (viewer: Viewer | null, text: string) => postData.named(viewer, text) },
   Message: { data: messageData, toApi: messageToApi, fromApi: messageFromApi, title: "name", refs: {}, searched: ["name","email","message"], lists: {} as Record<string, { kind: string; ref: string }>, label: "message", named: (viewer: Viewer | null, text: string) => messageData.named(viewer, text) },
 };
 type Kind = (typeof KINDS)[keyof typeof KINDS];
 
 const kindOf = (args: Record<string, unknown>): Kind => {
-  const kind = KINDS[args.kind as keyof typeof KINDS];
+  const kind = Object.hasOwn(KINDS, String(args.kind)) ? KINDS[args.kind as keyof typeof KINDS] : undefined;
   if (!kind) throw new BadInput(`There is no kind "${String(args.kind)}". Kinds: ${Object.keys(KINDS).join(", ")}.`);
   return kind;
 };
@@ -616,7 +862,7 @@ async function found(kind: Kind, viewer: Viewer | null, id: unknown, verb = "rea
     const exact = fits.filter((r) => r.title.toLowerCase() === id.toLowerCase());
     const pick = exact.length === 1 ? exact : fits;
     if (pick.length > 1)
-      throw new BadInput(`"${id}" fits several: ${pick.slice(0, 5).map((r) => `${r.title} (${r.id})`).join(", ")}. Give its whole ${kind.title} or its id.`);
+      throw new BadInput(`"${id}" fits several: ${pick.slice(0, 5).map((r) => `${r.title} (${r.id})`).join(", ")}. Give its whole ${titleWord(kind)} or its id.`);
     key = pick[0]?.id;
   }
   const row = key === undefined ? null : await kind.data.get(viewer, key);
@@ -624,13 +870,18 @@ async function found(kind: Kind, viewer: Viewer | null, id: unknown, verb = "rea
   return row;
 }
 
+/** The title's word in a sentence: a name of parts is the record's name. */
+const titleWord = (kind: Kind) => (kind.title === "$name" ? "name" : kind.title);
+
 /** A field's value in a row: a reference as its id and title, nothing else changed. */
 function shown(kind: Kind, row: Record<string, unknown>, api: Record<string, unknown>, field: string): unknown {
   const title = (kind.refs as Record<string, string>)[field];
   const related = row[field] as Record<string, unknown> | null | undefined;
+  // A name of parts, as the data functions set it on the rows they give (record-names.md).
+  if (field === "$name") return row.$name ?? null;
   if (title && related && typeof related === "object")
     return related.deletedAt ? { id: related.id, inTrash: true } : { id: related.id, title: related[title] };
-  if (!(field in api)) throw new BadInput(`There is no field "${field}". Fields: ${Object.keys(api).join(", ")}.${field === "title" ? ` The title field is ${kind.title}.` : ""}`);
+  if (!(field in api)) throw new BadInput(`There is no field "${field}". Fields: ${Object.keys(api).join(", ")}.${field === "title" ? ` The title field is ${titleWord(kind)}.` : ""}`);
   return api[field];
 }
 
@@ -641,6 +892,12 @@ function measureOf(of: unknown): { how: "count" | "sum" | "average" | "smallest"
   if (!how) throw new BadInput('"of" is count, or sum, average, min or max with a number field, e.g. "sum total".');
   return { how, field };
 }
+
+/** An action is a key's: a visitor is never offered one, and is refused here too. */
+const keyed = (viewer: Viewer | null): Viewer => {
+  if (!viewer) throw new AccessDenied(false);
+  return viewer;
+};
 
 /** A call's result, or its note when `where` names a value no record has. */
 async function none<T>(call: () => Promise<T>): Promise<T | { none: string }> {
@@ -669,7 +926,7 @@ async function whyNone(kind: Kind, viewer: Viewer | null, args: Record<string, u
   // Nothing found by a search: say where it looked, the nearest titles, and how a reference is matched instead.
   const refs = Object.keys(kind.refs);
   const near = "titles" in kind.data ? nearest(args.search, kind.data.titles(viewer)) : [];
-  return `Nothing has every word of "${args.search}" in ${kind.searched.join(", ") || "the texts"}.${near.length ? ` The nearest ${kind.title}s: ${near.join(", ")}.` : ""}${refs.length ? ` A ${refs[0]} is matched with where, e.g. {"${refs[0]}": "…"}.` : ""}`;
+  return `Nothing has every word of "${args.search}" in ${kind.searched.join(", ") || "the texts"}.${near.length ? ` The nearest ${titleWord(kind)}s: ${near.join(", ")}.` : ""}${refs.length ? ` A ${refs[0]} is matched with where, e.g. {"${refs[0]}": "…"}.` : ""}`;
 }
 
 /** Calls one tool as the key's role, or as a visitor without a key. */
@@ -745,7 +1002,10 @@ export async function callTool(viewer: Viewer | null, name: string, args: Record
     case "change": {
       const kind = kindOf(args);
       const row = await found(kind, viewer, args.id, "change");
-      return kind.toApi(await kind.data.update(viewer, row.id, kind.fromApi(args.values ?? {}, row as Record<string, unknown>) as never));
+      // Nothing that differs from the record is no change: the record as it is.
+      const changes = kind.fromApi(args.values ?? {}, row as Record<string, unknown>) as Record<string, unknown>;
+      if (!Object.keys(changes).length) return kind.toApi(row);
+      return kind.toApi(await kind.data.update(viewer, row.id, changes as never));
     }
     case "delete": {
       const kind = kindOf(args);
@@ -758,7 +1018,10 @@ export async function callTool(viewer: Viewer | null, name: string, args: Record
       return { description: offerFor(viewer).describe[args.kind as string] };
     case "run":
       switch (args.action) {
-
+    case "publish": {
+      const row = await found(KINDS.Post, viewer, args.id, "change");
+      return postToApi(await runPublish(keyed(viewer), row.id));
+    }
         default:
           throw new NotFound(`There is no action "${String(args.action)}".`);
       }
@@ -768,10 +1031,54 @@ export async function callTool(viewer: Viewer | null, name: string, args: Record
 }
 
 /** How each caller is answered: the rules, then the host's model; a visitor by the rules only. */
-const ASKS: Record<string, string> = {"admin":"model","member":"model"};
+const ASKS: Record<string, string> = {"admin":"model","staff":"model","member":"model"};
 
-/** Each caller's kinds of record in the words people use, for the wording rules. */
-const WORDS: Record<string, AskKind[]> = {"admin":[{"model":"ClassType","label":"Class type","pluralLabel":"Class types","fields":[{"name":"name","label":"Name"},{"name":"summary","label":"Summary"},{"name":"level","label":"Level"},{"name":"durationMinutes","label":"Duration minutes"}],"filters":[{"field":"name","by":"text"},{"field":"level","by":"value","values":["beginner","allLevels","advanced"],"labels":{"allLevels":"All levels"}},{"field":"durationMinutes","by":"number"}],"numbers":["durationMinutes"],"by":["level"]},{"model":"Instructor","label":"Instructor","pluralLabel":"Instructors","fields":[{"name":"name","label":"Name"},{"name":"bio","label":"Bio"},{"name":"portrait","label":"Portrait"}],"filters":[{"field":"name","by":"text"}],"numbers":[],"by":[]},{"model":"Session","label":"Session","pluralLabel":"Sessions","fields":[{"name":"classType","label":"Class type"},{"name":"instructor","label":"Instructor"},{"name":"startsAt","label":"Starts at"},{"name":"capacity","label":"Capacity"}],"filters":[{"field":"classType","by":"reference","model":"ClassType"},{"field":"instructor","by":"reference","model":"Instructor"},{"field":"startsAt","by":"date"},{"field":"capacity","by":"number"}],"numbers":["capacity"],"by":["classType","instructor","startsAt"]},{"model":"Booking","label":"Booking","pluralLabel":"Bookings","fields":[{"name":"session","label":"Session"}],"filters":[{"field":"session","by":"reference","model":"Session"}],"numbers":[],"by":["session"]},{"model":"Post","label":"Post","pluralLabel":"Posts","fields":[{"name":"title","label":"Title"},{"name":"address","label":"Address"},{"name":"summary","label":"Summary"},{"name":"cover","label":"Cover"},{"name":"body","label":"Body"},{"name":"publishedOn","label":"Published on"},{"name":"status","label":"Status"}],"filters":[{"field":"title","by":"text"},{"field":"address","by":"text"},{"field":"publishedOn","by":"date"},{"field":"status","by":"value","values":["draft","published"]}],"numbers":[],"by":["publishedOn","status"]},{"model":"Message","label":"Message","pluralLabel":"Messages","fields":[{"name":"name","label":"Name"},{"name":"email","label":"Email"},{"name":"message","label":"Message"}],"filters":[{"field":"name","by":"text"},{"field":"email","by":"text"}],"numbers":[],"by":[]}],"member":[{"model":"ClassType","label":"Class type","pluralLabel":"Class types","fields":[{"name":"name","label":"Name"},{"name":"summary","label":"Summary"},{"name":"level","label":"Level"},{"name":"durationMinutes","label":"Duration minutes"}],"filters":[{"field":"name","by":"text"},{"field":"level","by":"value","values":["beginner","allLevels","advanced"],"labels":{"allLevels":"All levels"}},{"field":"durationMinutes","by":"number"}],"numbers":["durationMinutes"],"by":["level"]},{"model":"Instructor","label":"Instructor","pluralLabel":"Instructors","fields":[{"name":"name","label":"Name"},{"name":"bio","label":"Bio"},{"name":"portrait","label":"Portrait"}],"filters":[{"field":"name","by":"text"}],"numbers":[],"by":[]},{"model":"Session","label":"Session","pluralLabel":"Sessions","fields":[{"name":"classType","label":"Class type"},{"name":"instructor","label":"Instructor"},{"name":"startsAt","label":"Starts at"},{"name":"capacity","label":"Capacity"}],"filters":[{"field":"classType","by":"reference","model":"ClassType"},{"field":"instructor","by":"reference","model":"Instructor"},{"field":"startsAt","by":"date"},{"field":"capacity","by":"number"}],"numbers":["capacity"],"by":["classType","instructor","startsAt"]},{"model":"Booking","label":"Booking","pluralLabel":"Bookings","fields":[{"name":"session","label":"Session"}],"filters":[{"field":"session","by":"reference","model":"Session"}],"numbers":[],"by":["session"]},{"model":"Post","label":"Post","pluralLabel":"Posts","fields":[{"name":"title","label":"Title"},{"name":"address","label":"Address"},{"name":"summary","label":"Summary"},{"name":"cover","label":"Cover"},{"name":"body","label":"Body"},{"name":"publishedOn","label":"Published on"},{"name":"status","label":"Status"}],"filters":[{"field":"title","by":"text"},{"field":"address","by":"text"},{"field":"publishedOn","by":"date"},{"field":"status","by":"value","values":["draft","published"]}],"numbers":[],"by":["publishedOn","status"]},{"model":"Message","label":"Message","pluralLabel":"Messages","fields":[{"name":"name","label":"Name"},{"name":"email","label":"Email"},{"name":"message","label":"Message"}],"filters":[{"field":"name","by":"text"},{"field":"email","by":"text"}],"numbers":[],"by":[]}]};
+/** A kind's words for the wording rules, read from its module: the fields the caller reads. */
+function kindWords(ui: ModelUi, fields: string[], filters: AskFilter[], numbers: string[], by: string[], path?: string): AskKind {
+  const field = (name: string) => ui.fields.find((f) => f.name === name || f.relation?.key === name);
+  return {
+    model: ui.model ?? "",
+    label: ui.label,
+    pluralLabel: ui.pluralLabel,
+    fields: fields.map((name) => ({ name, label: field(name)?.label ?? name })),
+    filters: filters.map((f) =>
+      f.by === "value"
+        ? { ...f, labels: Object.fromEntries((field(f.field)?.choices ?? []).map((c) => [c.value, c.label])) }
+        : f,
+    ),
+    numbers,
+    by,
+    path,
+  };
+}
+
+/** Each caller's kinds of record in the words people use, for the wording rules (read when asked, in the language then). */
+const WORDS: Record<string, () => AskKind[]> = {
+  "admin": () => [
+    kindWords(classTypeUi, ["name","summary","level","durationMinutes"], [{"field":"name","by":"text"},{"field":"level","by":"value","values":["beginner","allLevels","advanced"]},{"field":"durationMinutes","by":"number"}], ["durationMinutes"], ["level"], "/class-types"),
+    kindWords(instructorUi, ["name","bio","portrait"], [{"field":"name","by":"text"}], [], [], "/instructors"),
+    kindWords(sessionUi, ["classType","instructor","startsAt","capacity"], [{"field":"classType","by":"reference","model":"ClassType"},{"field":"instructor","by":"reference","model":"Instructor"},{"field":"startsAt","by":"date"},{"field":"capacity","by":"number"}], ["capacity"], ["classType","instructor","startsAt"], "/sessions"),
+    kindWords(bookingUi, ["session","attendee"], [{"field":"session","by":"reference","model":"Session"},{"field":"attendee","by":"reference","model":"User"}], [], ["session","attendee"], "/my-bookings"),
+    kindWords(postUi, ["title","address","summary","cover","body","publishedOn","status"], [{"field":"title","by":"text"},{"field":"address","by":"text"},{"field":"publishedOn","by":"date"},{"field":"status","by":"value","values":["draft","published"]}], [], ["publishedOn","status"], "/posts"),
+    kindWords(messageUi, ["name","email","message"], [{"field":"name","by":"text"},{"field":"email","by":"text"}], [], [], "/messages"),
+  ],
+  "staff": () => [
+    kindWords(classTypeUi, ["name","summary","level","durationMinutes"], [{"field":"name","by":"text"},{"field":"level","by":"value","values":["beginner","allLevels","advanced"]},{"field":"durationMinutes","by":"number"}], ["durationMinutes"], ["level"], "/class-types"),
+    kindWords(instructorUi, ["name","bio","portrait"], [{"field":"name","by":"text"}], [], [], "/instructors"),
+    kindWords(sessionUi, ["classType","instructor","startsAt","capacity"], [{"field":"classType","by":"reference","model":"ClassType"},{"field":"instructor","by":"reference","model":"Instructor"},{"field":"startsAt","by":"date"},{"field":"capacity","by":"number"}], ["capacity"], ["classType","instructor","startsAt"], "/sessions"),
+    kindWords(bookingUi, ["session","attendee"], [{"field":"session","by":"reference","model":"Session"},{"field":"attendee","by":"reference","model":"User"}], [], ["session","attendee"], "/my-bookings"),
+    kindWords(postUi, ["title","address","summary","cover","body","publishedOn","status"], [{"field":"title","by":"text"},{"field":"address","by":"text"},{"field":"publishedOn","by":"date"},{"field":"status","by":"value","values":["draft","published"]}], [], ["publishedOn","status"], "/posts"),
+    kindWords(messageUi, ["name","email","message"], [{"field":"name","by":"text"},{"field":"email","by":"text"}], [], [], "/messages"),
+  ],
+  "member": () => [
+    kindWords(classTypeUi, ["name","summary","level","durationMinutes"], [{"field":"name","by":"text"},{"field":"level","by":"value","values":["beginner","allLevels","advanced"]},{"field":"durationMinutes","by":"number"}], ["durationMinutes"], ["level"], "/class-types"),
+    kindWords(instructorUi, ["name","bio","portrait"], [{"field":"name","by":"text"}], [], [], "/instructors"),
+    kindWords(sessionUi, ["classType","instructor","startsAt","capacity"], [{"field":"classType","by":"reference","model":"ClassType"},{"field":"instructor","by":"reference","model":"Instructor"},{"field":"startsAt","by":"date"},{"field":"capacity","by":"number"}], ["capacity"], ["classType","instructor","startsAt"], "/sessions"),
+    kindWords(bookingUi, ["session","attendee"], [{"field":"session","by":"reference","model":"Session"},{"field":"attendee","by":"reference","model":"User"}], [], ["session","attendee"], "/my-bookings"),
+    kindWords(postUi, ["title","address","summary","cover","body","publishedOn","status"], [{"field":"title","by":"text"},{"field":"address","by":"text"},{"field":"publishedOn","by":"date"},{"field":"status","by":"value","values":["draft","published"]}], [], ["publishedOn","status"], "/posts"),
+    kindWords(messageUi, ["name","email","message"], [{"field":"name","by":"text"},{"field":"email","by":"text"}], [], [], "/messages"),
+  ],
+};
 
 /** Whether the viewer gets "Ask": a role the assistant block names, or a visitor when it says anyone. */
 export function asks(viewer: Viewer | null): boolean {
@@ -779,18 +1086,24 @@ export function asks(viewer: Viewer | null): boolean {
 }
 
 /** A question answered as the person asking (or a visitor), with what they may read and do. */
-export async function ask(viewer: Viewer | null, question: string): Promise<Answer> {
+export async function ask(viewer: Viewer | null, question: string, turns: Turn[] = []): Promise<Answer> {
   const caller = viewer?.role ?? "visitor";
   if (!Object.hasOwn(ASKS, caller)) throw new AccessDenied(viewer !== null);
+  // A person answered by the host's model spends its calls: they have a limit of their own.
+  if (viewer && ASKS[caller] === "model") count(`ask:${viewer.id}`, LIMITS.questions, w.questions, Date.now(), true);
   return answer(question, {
     offer: offerFor(viewer),
-    kinds: WORDS[caller],
+    kinds: Object.hasOwn(WORDS, caller) ? (WORDS[caller]?.() ?? []) : [],
     call: (tool, args) => callTool(viewer, tool, args),
+    turns,
+    timeZone: "Europe/Mariehamn",
     model: viewer && ASKS[caller] === "model" ? hostModel(viewer.id) : undefined,
     // A visitor is never answered by a model; a person signed in is told in the kit's words.
     unread: viewer
       ? undefined
       : 'The app answers questions it can read by itself, like "how many … are there?" or "show the … that …".',
     voice: "plain",
+    // The app's own name from its one place (words-once), and what it is for.
+    app: { name: appUi.name, description: "Class schedule and online booking for a small yoga studio." },
   });
 }

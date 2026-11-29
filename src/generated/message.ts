@@ -10,7 +10,7 @@ import { writeAllowed } from "#/kit/limit";
 import { currentViewer } from "#/lib/viewer.server";
 import { messageSchema } from "./message.schema";
 
-export type { MessageValues } from "./message.schema";
+export type { MessageSettable, MessageValues } from "./message.schema";
 
 /** The viewer about to write, counted against how often one may (see src/kit/limit.ts). */
 async function writer() {

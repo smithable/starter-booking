@@ -14,6 +14,7 @@ import { sessionData } from "./session.server";
 import { bookingData } from "./booking.server";
 import { postData } from "./post.server";
 import { messageData } from "./message.server";
+import { runPublish, runPublishMany } from "./actions/publish.server";
 
 let counter = 0;
 const next = () => ++counter;
@@ -21,10 +22,11 @@ const next = () => ++counter;
 /** A new signed-in user with the role. */
 function signedIn(role: string): Viewer {
   const n = next();
-  const viewer = { id: `test-user-${n}`, name: `Test ${role} ${n}`, email: `user${n}@example.com`, role };
-  db.insert(user).values(viewer).run();
+  const viewer = { id: `test-user-${n}`, name: `Test ${role} ${n}`, email: `user${n}@example.com`, role, proven: true };
+  db.insert(user).values({ ...viewer, emailVerified: true }).run();
   return viewer;
 }
+
 
 /** Owns the records that are someone else's. */
 const stranger = signedIn("member");
@@ -84,7 +86,7 @@ function insertInstructor(owner: string | null, values: Record<string, unknown> 
 
 function sessionValues(owner: string | null) {
   const n = next();
-  return { classTypeId: insertClassType(owner).id, instructorId: insertInstructor(owner).id, startsAt: new Date("2026-01-15T10:00:00Z"), capacity: n } as const;
+  return { classTypeId: insertClassType(owner).id, instructorId: insertInstructor(owner).id, startsAt: new Date("2099-01-15T10:00:00Z"), capacity: n } as const;
 }
 
 function insertSession(owner: string | null, values: Record<string, unknown> = {}) {
@@ -96,13 +98,13 @@ function insertSession(owner: string | null, values: Record<string, unknown> = {
 }
 
 function bookingValues(owner: string | null) {
-  return { sessionId: insertSession(owner).id } as const;
+  return { sessionId: insertSession(owner).id, attendeeId: owner } as const;
 }
 
 function insertBooking(owner: string | null, values: Record<string, unknown> = {}) {
   return db
     .insert(schema.bookings)
-    .values({ ...bookingValues(owner), ...values, ownerId: owner })
+    .values({ ...bookingValues(owner), ...values })
     .returning()
     .get();
 }
@@ -153,6 +155,29 @@ describe("ClassType", () => {
       changeOthers: true,
       changeOwn: true,
       deleteOthers: true,
+      deleteOwn: true,
+    });
+  });
+
+  test("staff", async () => {
+    const viewer = signedIn("staff");
+    const others = insertClassType(stranger.id);
+    const own = insertClassType(viewer.id);
+    expect({
+      readOthers: await reads(classTypeData, viewer, others.id),
+      readOwn: await reads(classTypeData, viewer, own.id),
+      create: await can(() => classTypeData.create(viewer, classTypeValues(viewer.id))),
+      changeOthers: await can(() => classTypeData.update(viewer, others.id, classTypeValues(stranger.id))),
+      changeOwn: await can(() => classTypeData.update(viewer, own.id, classTypeValues(viewer.id))),
+      deleteOthers: await can(() => classTypeData.remove(viewer, others.id)),
+      deleteOwn: await can(() => classTypeData.remove(viewer, own.id)),
+    }).toEqual({
+      readOthers: true,
+      readOwn: true,
+      create: false,
+      changeOthers: false,
+      changeOwn: true,
+      deleteOthers: false,
       deleteOwn: true,
     });
   });
@@ -235,6 +260,29 @@ describe("Instructor", () => {
     });
   });
 
+  test("staff", async () => {
+    const viewer = signedIn("staff");
+    const others = insertInstructor(stranger.id);
+    const own = insertInstructor(viewer.id);
+    expect({
+      readOthers: await reads(instructorData, viewer, others.id),
+      readOwn: await reads(instructorData, viewer, own.id),
+      create: await can(() => instructorData.create(viewer, instructorValues(viewer.id))),
+      changeOthers: await can(() => instructorData.update(viewer, others.id, instructorValues(stranger.id))),
+      changeOwn: await can(() => instructorData.update(viewer, own.id, instructorValues(viewer.id))),
+      deleteOthers: await can(() => instructorData.remove(viewer, others.id)),
+      deleteOwn: await can(() => instructorData.remove(viewer, own.id)),
+    }).toEqual({
+      readOthers: true,
+      readOwn: true,
+      create: false,
+      changeOthers: false,
+      changeOwn: true,
+      deleteOthers: false,
+      deleteOwn: true,
+    });
+  });
+
   test("member", async () => {
     const viewer = signedIn("member");
     const others = insertInstructor(stranger.id);
@@ -313,6 +361,29 @@ describe("Session", () => {
     });
   });
 
+  test("staff", async () => {
+    const viewer = signedIn("staff");
+    const others = insertSession(stranger.id);
+    const own = insertSession(viewer.id);
+    expect({
+      readOthers: await reads(sessionData, viewer, others.id),
+      readOwn: await reads(sessionData, viewer, own.id),
+      create: await can(() => sessionData.create(viewer, sessionValues(viewer.id))),
+      changeOthers: await can(() => sessionData.update(viewer, others.id, sessionValues(stranger.id))),
+      changeOwn: await can(() => sessionData.update(viewer, own.id, sessionValues(viewer.id))),
+      deleteOthers: await can(() => sessionData.remove(viewer, others.id)),
+      deleteOwn: await can(() => sessionData.remove(viewer, own.id)),
+    }).toEqual({
+      readOthers: true,
+      readOwn: true,
+      create: true,
+      changeOthers: true,
+      changeOwn: true,
+      deleteOthers: false,
+      deleteOwn: true,
+    });
+  });
+
   test("member", async () => {
     const viewer = signedIn("member");
     const others = insertSession(stranger.id);
@@ -368,6 +439,29 @@ describe("Session", () => {
 describe("Booking", () => {
   test("admin", async () => {
     const viewer = signedIn("admin");
+    const others = insertBooking(stranger.id);
+    const own = insertBooking(viewer.id);
+    expect({
+      readOthers: await reads(bookingData, viewer, others.id),
+      readOwn: await reads(bookingData, viewer, own.id),
+      create: await can(() => bookingData.create(viewer, bookingValues(viewer.id))),
+      changeOthers: await can(() => bookingData.update(viewer, others.id, bookingValues(stranger.id))),
+      changeOwn: await can(() => bookingData.update(viewer, own.id, bookingValues(viewer.id))),
+      deleteOthers: await can(() => bookingData.remove(viewer, others.id)),
+      deleteOwn: await can(() => bookingData.remove(viewer, own.id)),
+    }).toEqual({
+      readOthers: true,
+      readOwn: true,
+      create: true,
+      changeOthers: true,
+      changeOwn: true,
+      deleteOthers: true,
+      deleteOwn: true,
+    });
+  });
+
+  test("staff", async () => {
+    const viewer = signedIn("staff");
     const others = insertBooking(stranger.id);
     const own = insertBooking(viewer.id);
     expect({
@@ -470,6 +564,29 @@ describe("Post", () => {
     });
   });
 
+  test("staff", async () => {
+    const viewer = signedIn("staff");
+    const others = insertPost(stranger.id, {"status":"published"});
+    const own = insertPost(viewer.id, {"status":"published"});
+    expect({
+      readOthers: await reads(postData, viewer, others.id),
+      readOwn: await reads(postData, viewer, own.id),
+      create: await can(() => postData.create(viewer, postValues(viewer.id))),
+      changeOthers: await can(() => postData.update(viewer, others.id, postValues(stranger.id))),
+      changeOwn: await can(() => postData.update(viewer, own.id, postValues(viewer.id))),
+      deleteOthers: await can(() => postData.remove(viewer, others.id)),
+      deleteOwn: await can(() => postData.remove(viewer, own.id)),
+    }).toEqual({
+      readOthers: true,
+      readOwn: true,
+      create: false,
+      changeOthers: false,
+      changeOwn: true,
+      deleteOthers: false,
+      deleteOwn: true,
+    });
+  });
+
   test("member", async () => {
     const viewer = signedIn("member");
     const others = insertPost(stranger.id, {"status":"published"});
@@ -549,6 +666,29 @@ describe("Message", () => {
     });
   });
 
+  test("staff", async () => {
+    const viewer = signedIn("staff");
+    const others = insertMessage(stranger.id);
+    const own = insertMessage(viewer.id);
+    expect({
+      readOthers: await reads(messageData, viewer, others.id),
+      readOwn: await reads(messageData, viewer, own.id),
+      create: await can(() => messageData.create(viewer, messageValues(viewer.id))),
+      changeOthers: await can(() => messageData.update(viewer, others.id, messageValues(stranger.id))),
+      changeOwn: await can(() => messageData.update(viewer, own.id, messageValues(viewer.id))),
+      deleteOthers: await can(() => messageData.remove(viewer, others.id)),
+      deleteOwn: await can(() => messageData.remove(viewer, own.id)),
+    }).toEqual({
+      readOthers: true,
+      readOwn: true,
+      create: true,
+      changeOthers: false,
+      changeOwn: true,
+      deleteOthers: false,
+      deleteOwn: true,
+    });
+  });
+
   test("member", async () => {
     const viewer = signedIn("member");
     const others = insertMessage(stranger.id);
@@ -595,6 +735,72 @@ describe("Message", () => {
   });
 });
 
+describe("the publish action", () => {
+  test("admin", async () => {
+    const viewer = signedIn("admin");
+    const others = insertPost(stranger.id, {"status":"draft"});
+    const own = insertPost(viewer.id, {"status":"draft"});
+    expect({
+      others: await can(() => runPublish(viewer, others.id)),
+      own: await can(() => runPublish(viewer, own.id)),
+    }).toEqual({ others: true, own: true });
+  });
+
+  test("staff", async () => {
+    const viewer = signedIn("staff");
+    const others = insertPost(stranger.id, {"status":"draft"});
+    const othersBefore = JSON.stringify(db.select().from(schema.posts).where(eq(schema.posts.id, others.id)).get());
+    const own = insertPost(viewer.id, {"status":"draft"});
+    expect({
+      others: await can(() => runPublish(viewer, others.id)),
+      own: await can(() => runPublish(viewer, own.id)),
+    }).toEqual({ others: false, own: true });
+    expect(JSON.stringify(db.select().from(schema.posts).where(eq(schema.posts.id, others.id)).get())).toBe(othersBefore);
+  });
+
+  test("member", async () => {
+    const viewer = signedIn("member");
+    const others = insertPost(stranger.id, {"status":"draft"});
+    const othersBefore = JSON.stringify(db.select().from(schema.posts).where(eq(schema.posts.id, others.id)).get());
+    const own = insertPost(viewer.id, {"status":"draft"});
+    expect({
+      others: await can(() => runPublish(viewer, others.id)),
+      own: await can(() => runPublish(viewer, own.id)),
+    }).toEqual({ others: false, own: true });
+    expect(JSON.stringify(db.select().from(schema.posts).where(eq(schema.posts.id, others.id)).get())).toBe(othersBefore);
+  });
+
+  test("a visitor who has not signed in", async () => {
+    const viewer = null;
+    const others = insertPost(stranger.id, {"status":"draft"});
+    const othersBefore = JSON.stringify(db.select().from(schema.posts).where(eq(schema.posts.id, others.id)).get());
+    expect({
+      others: await can(() => runPublish(viewer, others.id)),
+      own: false,
+    }).toEqual({ others: false, own: false });
+    expect(JSON.stringify(db.select().from(schema.posts).where(eq(schema.posts.id, others.id)).get())).toBe(othersBefore);
+  });
+
+  test("refused on a record where status is not draft", async () => {
+    const viewer = signedIn("admin");
+    const record = insertPost(viewer.id, {"status":"published"});
+    await expect(runPublish(viewer, record.id)).rejects.toThrow("This cannot be done now.");
+  });
+
+  test("over chosen records, only those it fits and may run on change", async () => {
+    const viewer = signedIn("admin");
+    const fitting = insertPost(viewer.id, {"status":"draft"});
+    const notFitting = insertPost(viewer.id, {"status":"published"});
+    const notFittingBefore = JSON.stringify(db.select().from(schema.posts).where(eq(schema.posts.id, notFitting.id)).get());
+    expect(await runPublishMany(viewer, [fitting.id, fitting.id, notFitting.id])).toEqual({ changed: 1, skipped: 1 });
+    expect(JSON.stringify(db.select().from(schema.posts).where(eq(schema.posts.id, notFitting.id)).get())).toBe(notFittingBefore);
+    const again = insertPost(viewer.id, {"status":"draft"});
+    const againBefore = JSON.stringify(db.select().from(schema.posts).where(eq(schema.posts.id, again.id)).get());
+    await runPublishMany(null, [again.id]).catch(() => undefined);
+    expect(JSON.stringify(db.select().from(schema.posts).where(eq(schema.posts.id, again.id)).get())).toBe(againBefore);
+  });
+});
+
 describe("the audit log", () => {
   test("names who created, changed and deleted a record, and what changed", async () => {
     const viewer = signedIn("admin");
@@ -617,7 +823,7 @@ describe("the audit log", () => {
     expect(JSON.stringify(lines[1]?.fields ?? [])).not.toContain(":");
 
     // Forget in the log: administrators only; it blanks the deleted record's name and is logged by id.
-    expect(() => forgetInLog(signedIn("member"), { model: "ClassType", record: made.id })).toThrow(AccessDenied);
+    expect(() => forgetInLog(signedIn("staff"), { model: "ClassType", record: made.id })).toThrow(AccessDenied);
     forgetInLog(signedIn("admin"), { model: "ClassType", record: made.id });
     const after = db.select().from(auditLog).where(and(eq(auditLog.model, "ClassType"), eq(auditLog.recordId, made.id))).all();
     expect(after.map((l) => l.title)).toEqual([null, null, null]);

@@ -4,10 +4,13 @@ import type { z } from "zod";
 import * as schema from "#/db/schema";
 import { w } from "#/kit/words";
 
-/** What a class type's form sends, checked. */
-export const classTypeSchema = createInsertSchema(schema.classTypes, {
+/** What a class type may be given: a form's values and what the app fills (an action's set). */
+export const classTypeSettable = createInsertSchema(schema.classTypes, {
   name: (s) => s.trim().min(1, w.required).max(200, w.atMostCharacters(200)),
   summary: (s) => s.max(10000, w.atMostCharacters(10000)),
 }).omit({ id: true, ownerId: true, createdAt: true, updatedAt: true });
+/** What a class type's form sends, checked. */
+export const classTypeSchema = classTypeSettable;
 
+export type ClassTypeSettable = z.output<typeof classTypeSettable>;
 export type ClassTypeValues = z.output<typeof classTypeSchema>;

@@ -6,7 +6,9 @@
    rules win over the kit's without !important, wherever they are imported. */
 @import "./custom/styles.css";
 
-@custom-variant dark (@media (prefers-color-scheme: dark));
+/* Dark as the visitor's appearance says (System, Light, Dark; src/kit/appearance.ts), resolved on
+   <html data-appearance> before the first paint. */
+@custom-variant dark (&:where([data-appearance="dark"], [data-appearance="dark"] *));
 
 @theme inline {
   --font-sans: var(--font-body);
@@ -17,6 +19,8 @@
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary-hover: var(--primary-hover);
+  /* The primary as text on the page (eyebrows, links): readable on every surface (core's primaryText). */
+  --color-primary-text: var(--primary-text, var(--primary));
   --color-destructive-hover: var(--destructive-hover);
   --color-hover: var(--hover);
   --color-secondary: var(--secondary);
@@ -59,6 +63,13 @@
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
+    /* The theme's texture (grain or paper) over the page's surfaces; cards cover it. */
+    background-image: var(--texture, none);
+  }
+  /* What the theme does to every photograph (pictures.treatment): the kit's pictures are the
+     covering images; logos and icons are left as they are. */
+  img.object-cover {
+    filter: var(--picture-filter, none);
   }
   /* Motion (the theme's --motion-* in theme.css, all 0 under "reduce motion"): dialogs and the
      menu drawer open and close, notices and new rows ease in, page changes cross-fade. */
@@ -118,6 +129,102 @@
     animation-duration: 500ms;
     animation-timing-function: var(--motion-ease);
   }
+  @media (prefers-reduced-motion: no-preference) and (any-hover: hover) and (any-pointer: fine) {
+    [data-link-card] [data-link-card-image] {
+      transition: scale 300ms ease;
+    }
+    [data-link-card]:is(:hover, :focus-visible, :has(a:focus-visible)) [data-link-card-image] {
+      scale: 1.04;
+    }
+  }
+  /* A landing page's content width (its `width` in the ux file sets it on the page): 72rem unsaid. */
+  :root {
+    --landing-width: 72rem;
+  }
+
+  /* A hero's height (its look's height): the window's under the header (the whole window when the
+     header stands over it), or only its content's. */
+  [data-hero][data-height="full"] {
+    min-height: calc(100svh - 4.5rem) !important;
+    align-content: center;
+  }
+  [data-header="over"] [data-hero][data-height="full"] {
+    min-height: 100svh !important;
+  }
+  [data-hero][data-height="auto"] {
+    min-height: 0 !important;
+  }
+
+  /* A form's Save row sticks to the window's foot: a field reached by Tab or by the browser's own
+     scrolling stops above it, not behind it. */
+  html:has([data-kit="model-form"] [data-part="actions"]) {
+    scroll-padding-bottom: 6rem;
+  }
+
+  /* A landing section's band (its own, or a banded theme's): the section on a
+     surface of the theme. The band's two colors are taken on the section (--band-surface, its
+     text --band-text), and its children read the theme's tokens as the band's, so the text,
+     cards, buttons and links inside need no colors of their own. On muted, the page's text on
+     the muted surface (pictures' and placeholders' muted becomes the page's background). On
+     inverse (the foreground's color as the surface, the background's as its text) and primary
+     (the primary, its own text color on it), every text is the band's text color, cards and
+     lines are a step from the surface, and a button turns inverse: the band's text color as its
+     fill, the surface's as its words, an outline one keeping a line in the text color. The
+     validation warns when a band's text falls under 4.5:1. */
+  [data-band] {
+    background-color: var(--band-surface);
+    color: var(--band-text);
+  }
+  /* Surfaces step towards the text in OKLab, as core derives them: OKLCH takes the text's hue. */
+  [data-band="muted"] {
+    /* A strong band (surfaces.bands) steps a little further from the page than the muted surface. */
+    --band-surface: color-mix(in oklab, var(--foreground) var(--band-step, 0%), var(--muted));
+    --band-text: var(--foreground);
+    --band-under: var(--background);
+  }
+  [data-band="muted"] > * {
+    --background: var(--band-surface);
+    --muted: var(--band-under);
+  }
+  [data-band="inverse"] {
+    --band-surface: var(--foreground);
+    --band-text: var(--background);
+  }
+  [data-band="primary"] {
+    --band-surface: var(--primary);
+    --band-text: var(--primary-foreground);
+  }
+  [data-band="inverse"] > *,
+  [data-band="primary"] > * {
+    --background: var(--band-surface);
+    --foreground: var(--band-text);
+    --card: color-mix(in oklab, var(--band-text) 8%, var(--band-surface));
+    --card-foreground: var(--band-text);
+    --muted: color-mix(in oklab, var(--band-text) 14%, var(--band-surface));
+    --muted-foreground: var(--band-text);
+    --secondary: color-mix(in oklab, var(--band-text) 14%, var(--band-surface));
+    --secondary-foreground: var(--band-text);
+    --accent: color-mix(in oklab, var(--band-text) 14%, var(--band-surface));
+    --accent-foreground: var(--band-text);
+    --border: color-mix(in oklab, var(--band-text) 40%, var(--band-surface));
+    --input: color-mix(in oklab, var(--band-text) 55%, var(--band-surface));
+    --primary: var(--band-text);
+    --primary-text: var(--band-text);
+    --primary-foreground: var(--band-surface);
+    --primary-hover: color-mix(in oklab, var(--band-text) 85%, var(--band-surface));
+    --hover: color-mix(in oklab, var(--band-text) 12%, transparent);
+    --ring: var(--band-text);
+  }
+  /* In the site's frame the band runs across the window's width (a border image reaching out on
+     both sides, which never scrolls), its content staying in the page's measure; on a page in
+     the app's frame it stays in its column, its corners rounded. */
+  [data-kit="landing"] main {
+    overflow-x: clip;
+  }
+  [data-kit="landing"] [data-band] {
+    border-radius: 0;
+    border-image: conic-gradient(var(--band-surface) 0 0) fill 0 / / 0 100vw;
+  }
   ::view-transition-old(root),
   ::view-transition-new(root) {
     animation-duration: var(--motion-slow);
@@ -128,6 +235,18 @@
   h2,
   h3 {
     font-family: var(--font-heading, inherit);
+    /* Long compounds must wrap inside their own column, including huge uppercase titles: anywhere,
+       since break-word keeps the heading's min-content width, and a grid or flex cell (the hero's
+       text column, a card) then grows past its column instead of breaking the word. */
+    overflow-wrap: anywhere;
+  }
+  /* The app's name is its mark (app-logo.md §0): set in the heading face, a little tight, in the
+     theme's heading weight and case (700 and as written where a theme says nothing). */
+  [data-part="wordmark"] {
+    font-family: var(--font-heading, inherit);
+    font-weight: var(--heading-weight, 700);
+    text-transform: var(--heading-case, none);
+    letter-spacing: -0.02em;
   }
   [data-kit="model-table"] td {
     font-variant-numeric: var(--table-numbers, normal);
@@ -138,6 +257,14 @@
   [data-kit="model-table"] tbody tr:nth-child(even) {
     background-color: var(--row-stripe, transparent);
   }
+}
+
+/* Column labels, eyebrows, tags and small figures: the theme's labels face, case and tracking
+   (labels in the theme file; unsaid, they follow the headings). */
+@utility label-text {
+  font-family: var(--font-labels, inherit);
+  text-transform: var(--label-case, none);
+  letter-spacing: var(--label-tracking, normal);
 }
 
 @keyframes kit-rise {
@@ -157,5 +284,133 @@
   from {
     opacity: 0;
     translate: 0 calc(var(--motion-distance) / 2);
+  }
+}
+
+/* Overrides apply only to opt-in section wrappers.
+   No authored numeric spacing, no changes to input/card/row/touch-target density. */
+[data-section-presentation][data-rhythm="compact"] {
+  --section-gap: calc(var(--spacing) * 4);
+  --section-padding: calc(var(--spacing) * 6);
+}
+[data-section-presentation][data-rhythm="airy"] {
+  --section-gap: calc(var(--spacing) * 12);
+  --section-padding: calc(var(--spacing) * 20);
+}
+[data-section-presentation]:is([data-rhythm="compact"], [data-rhythm="airy"])
+  > [data-kit="section"] {
+  padding-block: var(--section-padding);
+}
+/* Standard deliberately uses the section's existing own padding/surface spacing. */
+[data-section-presentation][data-measure="reading"] {
+  --reading-width: 66ch;
+}
+[data-section-presentation][data-measure="wide"] {
+  --reading-width: 80ch;
+}
+/* Allowed only for text/mediaText, whose body block uses this existing kit class. */
+[data-section-presentation][data-measure] > [data-kit="section"] .max-w-2xl {
+  max-width: min(100%, var(--reading-width));
+}
+@media (max-width: 639px) {
+  [data-section-presentation][data-rhythm="compact"] {
+    --section-gap: calc(var(--spacing) * 3);
+    --section-padding: calc(var(--spacing) * 4);
+  }
+  [data-section-presentation][data-rhythm="airy"] {
+    --section-gap: calc(var(--spacing) * 8);
+    --section-padding: calc(var(--spacing) * 12);
+  }
+}
+
+/* A record's rows edited in place (an invoice's lines) on a phone: each row a block of its own,
+   each value under its name, instead of a table squeezed to a few letters a cell (T975). An
+   input's own label, otherwise for screen readers only, is shown; a value without one shows its
+   column's name. */
+@media (max-width: 639px) {
+  [data-kit="inline-rows"] > div > table,
+  [data-kit="inline-rows"] > div > table > :is(tbody, tfoot),
+  [data-kit="inline-rows"] > div > table > :is(tbody, tfoot) > tr,
+  [data-kit="inline-rows"] > div > table > :is(tbody, tfoot) > tr > td {
+    display: block;
+    width: 100%;
+  }
+  /* The column names stay for screen readers. */
+  [data-kit="inline-rows"] > div > table > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  [data-kit="inline-rows"] > div > table > tbody > tr {
+    display: grid;
+    gap: 0.5rem;
+    padding-block: 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+  [data-kit="inline-rows"] > div > table > tbody > tr > td {
+    padding: 0;
+    min-width: 0;
+    text-align: start;
+  }
+  [data-kit="inline-rows"] > div > table > tbody > tr > td > label.sr-only {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0 0 0.25rem;
+    padding: 0;
+    overflow: visible;
+    clip: auto;
+    clip-path: none;
+    white-space: normal;
+    display: block;
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+  [data-kit="inline-rows"] > div > table > tbody > tr > td[data-label]:not(:has(label))::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--muted-foreground);
+  }
+  [data-kit="inline-rows"] > div > table > tfoot > tr {
+    display: flex;
+    justify-content: space-between;
+    padding-block: 0.75rem;
+  }
+  [data-kit="inline-rows"] > div > table > tfoot > tr > td {
+    width: auto;
+  }
+  [data-kit="inline-rows"] > div > table > tfoot > tr > td:empty {
+    display: none;
+  }
+}
+
+/* Leave a separate lane for the floating Ask launcher beside mobile sticky form actions. */
+@media (max-width: 639px) {
+  body:has([data-kit="ask-launch"]) [data-kit="model-form"] [data-part="actions"] {
+    padding-inline-end: max(var(--card-padding), 8rem);
+  }
+}
+
+/* A record as a document (record-documents.md §4.2): printed alone, on the printer's paper (A4
+   or Letter), without the app's menus and its own button; a page breaks between rows only. */
+@media print {
+  @page {
+    margin: 15mm;
+  }
+  body:has([data-kit="document"]) :is(header, nav, aside, footer):not([data-kit="document"] *),
+  [data-kit="document"] [data-print="hide"] {
+    display: none !important;
+  }
+  [data-kit="document"] {
+    max-width: none;
+    padding: 0;
+  }
+  [data-kit="document"] tr {
+    break-inside: avoid;
   }
 }

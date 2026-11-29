@@ -7,7 +7,10 @@ import { useState } from "react";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
+import { AppLink } from "./AppLink";
 import type { Answer, Step } from "./assistant.server";
+import { dayText, instantText } from "./format";
+import { SoundControls } from "./SoundControls";
 import { w } from "./words";
 
 interface Asked {
@@ -112,10 +115,12 @@ export function Inspector({
 export function Shown({
   answer,
   trace = true,
+  sound = true,
   confirm,
 }: {
   answer: Answer;
   trace?: boolean;
+  sound?: boolean;
   /** "Ask" with may: change: a proposed change is made once the person confirms it. */
   confirm?: (proposal: string) => Promise<unknown>;
 }) {
@@ -134,11 +139,19 @@ export function Shown({
         step.proposal && step.card && confirm ? (
           <Proposal key={`${i}-${step.tool}`} step={step} confirm={confirm} />
         ) : (
-          <Result key={`${i}-${step.tool}`} step={step} />
+          <div key={`${i}-${step.tool}`} className="space-y-1">
+            <Result step={step} timeZone={answer.timeZone} />
+            {step.asked && (
+              <p className="text-xs text-muted-foreground" data-asked>
+                {step.asked}
+                {step.spread ? ` · ${step.spread}` : ""}
+              </p>
+            )}
+          </div>
         ),
       )}
       {answer.note && <p className="text-sm text-muted-foreground">{answer.note}</p>}
-      <ReadAloud text={spoken(answer)} />
+      {sound && <SoundControls text={spoken(answer)} />}
       {trace && (
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer">
@@ -153,7 +166,7 @@ export function Shown({
                   {step.tool} {JSON.stringify(step.args)}
                 </code>{" "}
                 ({step.ms} ms)
-                <pre className="mt-1 max-h-48 overflow-auto rounded bg-muted p-2 whitespace-pre-wrap">
+                <pre className="mt-1 max-h-48 overflow-auto rounded-sm bg-muted p-2 whitespace-pre-wrap">
                   {step.proposed ? w.notRun : (step.error ?? JSON.stringify(step.result, null, 2))}
                 </pre>
               </li>
@@ -162,24 +175,6 @@ export function Shown({
         </details>
       )}
     </>
-  );
-}
-
-/** Reads the answer aloud with the browser's speech, where the browser has it. */
-function ReadAloud({ text }: { text: string }) {
-  if (!text || typeof window === "undefined" || !("speechSynthesis" in window)) return null;
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      onClick={() => {
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
-      }}
-    >
-      {w.readAloud}
-    </Button>
   );
 }
 
@@ -275,7 +270,7 @@ function Proposal({
 }
 
 /** What one call gave: a number, a table, a record, a description, or a proposed change. */
-function Result({ step }: { step: Step }) {
+function Result({ step, timeZone }: { step: Step; timeZone?: string }) {
   if (step.proposed)
     return (
       <div className="rounded-md border border-dashed border-border p-3 text-sm">
@@ -292,8 +287,9 @@ function Result({ step }: { step: Step }) {
     return (
       <Table
         head={r.columns as string[]}
-        rows={(r.rows as unknown[][]).map((row) => row.map(cell))}
+        rows={(r.rows as unknown[][]).map((row) => row.map((value) => cell(value, timeZone)))}
         note={typeof r.total === "number" ? w.inAll(r.total) : undefined}
+        link={step.path && r.columns[0] === "id" ? (row) => `${step.path}/${row[0]}` : undefined}
       />
     );
   if (typeof r.by === "string" && Array.isArray(r.rows))
@@ -321,14 +317,30 @@ function Result({ step }: { step: Step }) {
       {Object.entries(r).map(([k, v]) => (
         <div key={k} className="contents">
           <dt className="text-muted-foreground">{k}</dt>
-          <dd>{cell(v)}</dd>
+          <dd>{cell(v, timeZone)}</dd>
         </div>
       ))}
     </dl>
   );
 }
 
-function Table({ head, rows, note }: { head: string[]; rows: string[][]; note?: string }) {
+/** How long a cell's text is shown; a link, half of it. A long text (a message, a summary) is cut, whole on hover. */
+const SHORT = 120;
+const short = (text: string, most: number) =>
+  text.length > most ? `${text.slice(0, most).replace(/\s+\S*$/, "")}…` : text;
+
+/** Rows of cells; with `link`, a row's title (its second cell) opens its record. */
+function Table({
+  head,
+  rows,
+  note,
+  link,
+}: {
+  head: string[];
+  rows: string[][];
+  note?: string;
+  link?: (row: string[]) => string;
+}) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -345,8 +357,18 @@ function Table({ head, rows, note }: { head: string[]; rows: string[][]; note?: 
           {rows.map((row, i) => (
             <tr key={`${i}-${row[0]}`} className="border-t border-border">
               {row.map((c, j) => (
-                <td key={`${j}-${head[j]}`} className="px-2 py-1">
-                  {c}
+                <td
+                  key={`${j}-${head[j]}`}
+                  className="px-2 py-1"
+                  title={c.length > SHORT ? c : undefined}
+                >
+                  {j === 1 && link ? (
+                    <AppLink href={link(row)} className="underline">
+                      {short(c, SHORT / 2)}
+                    </AppLink>
+                  ) : (
+                    short(c, SHORT)
+                  )}
                 </td>
               ))}
             </tr>
@@ -358,9 +380,12 @@ function Table({ head, rows, note }: { head: string[]; rows: string[][]; note?: 
   );
 }
 
-/** A value as text: a reference by its title, nothing as a dash. */
-function cell(value: unknown): string {
+/** A value as text: a reference by its title, a date and time as the app's pages show one, nothing as a dash. */
+function cell(value: unknown, timeZone?: string): string {
   if (value === null || value === undefined || value === "") return "–";
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/.test(value))
+    return instantText(value, timeZone);
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return dayText(value);
   if (typeof value === "object" && "title" in (value as object))
     return String((value as { title: unknown }).title);
   return typeof value === "object" ? JSON.stringify(value) : String(value);

@@ -1,13 +1,16 @@
 // Smithable app kit: a create/edit form for any model, validated with the model's Zod schema.
 // To customize a form, copy this file into src/custom/components/ and edit the copy.
+import { useBlocker } from "@tanstack/react-router";
 import { Calculator, CircleAlert } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { z } from "zod";
 import { Button } from "#/components/ui/button";
 import { Card } from "#/components/ui/card";
 import { Label } from "#/components/ui/input";
 import { cn } from "#/lib/utils";
+import { AiMarked, type PictureKind } from "./AiMark";
 import { FieldInput } from "./FieldInput";
+import { pictureSet, versioned } from "./file-address";
 import { fileSize, formatValue, fromInput, toInput } from "./format";
 import {
   type AppUi,
@@ -18,6 +21,8 @@ import {
   type Options,
   textMarker,
 } from "./model";
+import { PictureDialog } from "./PictureDialog";
+import { refusalText } from "./refusal";
 import { type InUse, inUseFacts, TogetherDialog } from "./Together";
 import { w } from "./words";
 
@@ -32,6 +37,8 @@ interface ModelFormProps<S extends z.ZodType> {
   /** Choices for reference fields, e.g. { customerId: [...] }. */
   options?: Options;
   submitLabel: string;
+  /** Long record editors keep Save in view; a form embedded in a page keeps its natural order. */
+  stickyActions?: boolean;
   onSubmit: (values: z.output<S>) => Promise<unknown>;
   onCancel?: () => void;
   /** The cancel button's text, e.g. "Back" in a step of an onboarding. */
@@ -42,6 +49,14 @@ interface ModelFormProps<S extends z.ZodType> {
   trash?: boolean;
   /** Shows the record without letting it be changed. */
   readOnly?: boolean;
+  /** On the read-only view, the record's first picture field large: aside the fields or on top. */
+  pictures?: "aside" | "top";
+  /**
+   * Mails a change of these fields (none: of any field) sends to the records of one of the
+   * record's lists (a session moved: each booking's member): saving such a change asks first,
+   * saying what changes and how many are told.
+   */
+  tells?: { fields: string[]; list: string; label: string }[];
   /** Fields shown with their preset value but not changed here, e.g. the invoice a new line is on. */
   fixed?: string[];
   /** These fields first, in this order; the others follow. */
@@ -66,17 +81,29 @@ export function ModelForm<S extends z.ZodType>(props: ModelFormProps<S>) {
     trash,
     readOnly,
     fixed,
+    tells,
+    pictures: picturesLook,
   } = props;
   const all = presented(props.ui, props);
-  // A field the app fills is never in the form, only on the record's page (record-rules.md §1).
-  const ui =
-    readOnly || !all.fields.some((f) => f.byApp)
-      ? all
-      : { ...all, fields: all.fields.filter((f) => !f.byApp) };
+  // A field the app fills is never in the form, only on the record's page (record-rules.md §1);
+  // nor one the viewer may not fill (whose record it is, for someone who can only make their own).
+  const left = (f: FieldUi) => !f.byApp && props.options?.[f.name] !== null;
+  const ui = readOnly || all.fields.every(left) ? all : { ...all, fields: all.fields.filter(left) };
   const [inputs, setInputs] = useState(() =>
     initialInputs(ui, initial ?? props.preset, app.timeZone, !initial),
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // The errors a failed save found, listed over the form until the next save.
+  const [summary, setSummary] = useState<string[]>([]);
+  // Edits not saved yet: leaving the page asks first. Not once a save or a delete is under way.
+  const [start, setStart] = useState(inputs);
+  const leaving = useRef(false);
+  const dirty = !readOnly && Object.keys(inputs).some((k) => inputs[k] !== start[k]);
+  const blocker = useBlocker({
+    shouldBlockFn: () => dirty && !leaving.current,
+    enableBeforeUnload: () => dirty && !leaving.current,
+    withResolver: true,
+  });
   // Computed fields follow what has been entered so far.
   // The record comes first so values that are not inputs (like related lines) are included.
   const computed = ui.compute?.({ ...initial, ...storedValues(ui, inputs, app.timeZone) }) ?? {};
@@ -85,9 +112,18 @@ export function ModelForm<S extends z.ZodType>(props: ModelFormProps<S>) {
   const [inUse, setInUse] = useState<InUse>();
   const [busy, setBusy] = useState(false);
   const confirmDelete = useRef<HTMLDialogElement>(null);
+  // A change that tells people, waiting for the person to confirm it (A 134).
+  const confirmTell = useRef<HTMLDialogElement>(null);
+  const [telling, setTelling] = useState<{
+    values: z.output<S>;
+    changes: { label: string; from: string; to: string }[];
+    /** Each list the save mails: how many records it has and what they are called. */
+    told: { count: number; label: string }[];
+  }>();
   // Ids unique to this form: a page may show the same form twice (a row's action dialog in the
   // phone list and in the table), and a label must reach its own field.
   const formId = useId();
+  const deleteButton = useRef<HTMLButtonElement>(null);
   const recordName = initial?.[ui.titleField];
 
   // A field locked on the record as it is (record-rules.md §2): shown, not changed.
@@ -127,7 +163,63 @@ export function ModelForm<S extends z.ZodType>(props: ModelFormProps<S>) {
     event.preventDefault();
     const { result, messages, ok } = problems(storedValues(ui, inputs, app.timeZone));
     setErrors(messages);
-    if (ok && result.success) await run(() => onSubmit(result.data));
+    const wrong = ui.fields.filter((f) => messages[f.name]).map((f) => f.name);
+    setSummary(wrong);
+    if (ok && result.success) {
+      // A change that tells people asks first (A 134).
+      const tell = initial && tellsOf(result.data as Record<string, unknown>);
+      if (tell) {
+        setTelling({ values: result.data, ...tell });
+        confirmTell.current?.showModal();
+      } else await save(result.data);
+      return;
+    }
+    // The first field to fix gets the focus; the summary over the form is read out.
+    const first = wrong[0];
+    if (first) document.getElementById(`${formId}field-${first}`)?.focus();
+  }
+
+  async function save(values: z.output<S>) {
+    leaving.current = true;
+    const saved = await run(() => onSubmit(values));
+    // A form that stays after its save (a dialog's, a page that does not move on) guards again,
+    // from what was saved.
+    leaving.current = false;
+    if (saved) setStart(inputs);
+  }
+
+  /** What a save would tell people: the fields it changes and how many records hear of it. */
+  function tellsOf(values: Record<string, unknown>) {
+    // A list (a gallery's pictures, several choices) is the same when its items are.
+    const same = (a: unknown, b: unknown) =>
+      a instanceof Date || b instanceof Date
+        ? new Date(a as Date).getTime() === new Date(b as Date).getTime()
+        : Array.isArray(a) || Array.isArray(b)
+          ? JSON.stringify(a ?? []) === JSON.stringify(b ?? [])
+          : (a ?? null) === (b ?? null);
+    const changes = new Map<string, { label: string; from: string; to: string }>();
+    const told: { count: number; label: string }[] = [];
+    // Every list the save mails, each said, with every field it changes that counts for one.
+    for (const tell of tells ?? []) {
+      // The list as the page loaded it: what this person may read of it, which for a role that
+      // may change the record but not read all its records is fewer than are mailed.
+      const count = (initial?.[tell.list] as unknown[] | undefined)?.length ?? 0;
+      // No fields named: a change of any field mails.
+      const changed = ui.fields.filter(
+        (f) =>
+          (!tell.fields.length || tell.fields.includes(f.name)) &&
+          !same(values[f.name], initial?.[f.name]),
+      );
+      if (!count || !changed.length) continue;
+      told.push({ count, label: tell.label });
+      for (const f of changed)
+        changes.set(f.name, {
+          label: f.label,
+          from: formatValue(f, initial?.[f.name], app),
+          to: formatValue(f, values[f.name], app),
+        });
+    }
+    return told.length ? { changes: [...changes.values()], told } : undefined;
   }
 
   /**
@@ -156,19 +248,34 @@ export function ModelForm<S extends z.ZodType>(props: ModelFormProps<S>) {
       setErrors(({ [field.name]: _, ...rest }) => rest);
   }
 
-  async function run(action: () => Promise<unknown>) {
+  /** Runs a save or a delete; whether it went through. What was entered stays when it fails. */
+  async function run(action: () => Promise<unknown>): Promise<boolean> {
     setBusy(true);
     setFailure(undefined);
     try {
       await action();
+      return true;
     } catch (error) {
       const facts = inUseFacts(error);
       if (facts) setInUse(facts);
-      else setFailure(failureMessage(ui, error));
+      else setFailure(failureMessage(ui, error, app.timeZone));
+      // A value another record has: its field says so too, as a required one left empty does.
+      const taken = takenField(ui, error);
+      if (taken) {
+        setErrors((before) => ({ ...before, [taken.name]: w.alreadyHas(ui.label, taken.label) }));
+        document.getElementById(`${formId}field-${taken.name}`)?.focus();
+      }
+      return false;
     } finally {
       setBusy(false);
     }
   }
+  /** A delete leaves the page when it goes through: the edits on the form go with the record. */
+  const remove = async (together?: boolean) => {
+    if (!onDelete) return;
+    leaving.current = true;
+    if (!(await run(() => onDelete(together)))) leaving.current = false;
+  };
 
   // A long text, a picture or a list takes the full width when the form has two columns.
   const wide = (field: FieldUi) =>
@@ -195,6 +302,10 @@ export function ModelForm<S extends z.ZodType>(props: ModelFormProps<S>) {
         options={options}
         record={typeof initial?.id === "number" ? initial.id : undefined}
         currency={app.currency}
+        values={inputs}
+        // Another field set beside this one's own change: from the latest inputs, so neither is lost.
+        set={(name, value) => setInputs((current) => ({ ...current, [name]: value }))}
+        timeZone={app.timeZone}
         onChange={(value) => change(field, value)}
       />
     );
@@ -207,8 +318,13 @@ export function ModelForm<S extends z.ZodType>(props: ModelFormProps<S>) {
         {...editorMarker(ui, field, "field")}
       >
         {!inline && (
-          <Label htmlFor={id} data-part="label">
-            <span {...textMarker(`models.${ui.model}.fields.${field.name}.label`)}>
+          <Label htmlFor={id} id={`${id}-label`} data-part="label">
+            <span
+              {...textMarker(
+                field.text ??
+                  `models.${ui.model}.fields.${field.relation?.key ?? field.name}.label`,
+              )}
+            >
               {field.label}
             </span>
             {requiredNow(field, storedValues(ui, inputs, app.timeZone)) && (
@@ -234,7 +350,7 @@ export function ModelForm<S extends z.ZodType>(props: ModelFormProps<S>) {
           input
         )}
         {inline && (
-          <Label htmlFor={id} data-part="label">
+          <Label htmlFor={id} id={`${id}-label`} data-part="label">
             {field.label}
           </Label>
         )}
@@ -260,48 +376,98 @@ export function ModelForm<S extends z.ZodType>(props: ModelFormProps<S>) {
   // Someone who may only read sees the record, not a form they cannot use.
   if (readOnly && initial) {
     const record = { ...initial, ...computed };
+    // The record's pictures large (record.pictures): its first picture field, out of the fields.
+    // Without that look the field stays in its place, and on a phone it comes first.
+    const pictureField = ui.fields.find(
+      (f) => (f.kind === "picture" || f.kind === "pictures") && !f.computed,
+    );
+    const gallery = pictureField && picturesLook ? picturesOf(ui, pictureField, record) : [];
+    const shownGroups = groups(ui).map((group) => ({
+      ...group,
+      fields: gallery.length ? group.fields.filter((f) => f !== pictureField) : group.fields,
+    }));
+    const big = gallery.length > 0;
     return (
-      <Card data-kit="model-form" data-part="view" className="max-w-3xl">
-        <div className="space-y-6 p-card">
-          {groups(ui).map((group) => (
-            <section key={group.name ?? ""} data-part="section" className="space-y-4">
-              {group.title && (
-                <h2 className="text-base font-semibold" data-part="title">
-                  {group.title}
-                </h2>
-              )}
-              <dl className={ui.formColumns === 2 ? "grid gap-6 sm:grid-cols-2" : "space-y-5"}>
-                {/* The title is the page's heading already. */}
-                {group.fields
-                  .filter((field) => field.name !== ui.titleField)
-                  .map((field) => (
-                    <div
-                      key={field.name}
-                      data-kit="field"
-                      data-field={field.name}
-                      className={wide(field) ? "sm:col-span-2" : undefined}
-                    >
-                      <dt className="text-sm font-medium text-muted-foreground">{field.label}</dt>
-                      <dd
-                        className={cn(
-                          "mt-1",
-                          field.kind === "money" && "text-xl font-semibold tabular-nums",
-                        )}
-                      >
-                        {shown(ui, field, record, app)}
-                      </dd>
-                    </div>
-                  ))}
-              </dl>
-            </section>
-          ))}
-          {onCancel && (
-            <div data-part="actions" className="border-t pt-6">
-              <Button type="button" variant="outline" onClick={onCancel}>
-                {cancelLabel ?? "Back"}
-              </Button>
+      <Card
+        data-kit="model-form"
+        data-part="view"
+        data-pictures={big ? picturesLook : undefined}
+        className={big && picturesLook === "aside" ? "max-w-6xl" : big ? "max-w-4xl" : "max-w-3xl"}
+      >
+        <div
+          className={cn(
+            "p-card",
+            big && picturesLook === "aside" ? "grid gap-8 lg:grid-cols-12" : "space-y-6",
+          )}
+        >
+          {big && (
+            <div className={picturesLook === "aside" ? "lg:col-span-7" : undefined}>
+              <Gallery key={String(record.id)} pictures={gallery} />
             </div>
           )}
+          <div
+            className={cn(
+              "flex flex-col gap-6",
+              big && picturesLook === "aside" && "lg:col-span-5",
+            )}
+          >
+            {shownGroups.map((group) => (
+              <section
+                key={group.name ?? ""}
+                data-part="section"
+                className={cn(
+                  "space-y-4",
+                  !big &&
+                    pictureField &&
+                    group.fields.includes(pictureField) &&
+                    "max-sm:order-first",
+                )}
+              >
+                {group.title && (
+                  <h2 className="text-base font-semibold" data-part="title">
+                    {group.title}
+                  </h2>
+                )}
+                <dl
+                  className={
+                    ui.formColumns === 2 ? "grid gap-6 sm:grid-cols-2" : "flex flex-col gap-5"
+                  }
+                >
+                  {/* The title is the page's heading already. */}
+                  {group.fields
+                    .filter((field) => field.name !== ui.titleField)
+                    .map((field) => (
+                      <div
+                        key={field.name}
+                        data-kit="field"
+                        data-field={field.name}
+                        className={cn(
+                          wide(field) && "sm:col-span-2",
+                          field === pictureField && "max-sm:order-first",
+                        )}
+                      >
+                        <dt className="text-sm font-medium text-muted-foreground">{field.label}</dt>
+                        <dd
+                          className={cn(
+                            "mt-1",
+                            field.kind === "money" && "text-xl font-semibold tabular-nums",
+                          )}
+                        >
+                          {shown(ui, field, record, app)}
+                        </dd>
+                      </div>
+                    ))}
+                </dl>
+              </section>
+            ))}
+            {onCancel && (
+              <div data-part="actions" className="border-t pt-6">
+                <Button type="button" variant="outline" onClick={onCancel}>
+                  {cancelLabel ?? "Back"}
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
       </Card>
     );
@@ -320,9 +486,45 @@ export function ModelForm<S extends z.ZodType>(props: ModelFormProps<S>) {
           const box = (event.target as Element).closest("[data-field]");
           const to = event.relatedTarget as HTMLElement | null;
           const field = ui.fields.find((f) => f.name === box?.getAttribute("data-field"));
-          if (field && !box?.contains(to) && !to?.closest("[data-part=actions]")) check(field);
+          if (
+            field &&
+            !box?.contains(to) &&
+            !to?.closest("[data-part=actions], [data-part=delete]")
+          )
+            check(field);
         }}
       >
+        {summary.some((name) => errors[name]) && (
+          <div
+            role="alert"
+            data-part="error-summary"
+            className="space-y-2 rounded-md border border-destructive p-3 text-sm text-destructive"
+          >
+            <p className="flex items-center gap-2 font-semibold">
+              <CircleAlert aria-hidden className="size-4 shrink-0" />
+              {w.fieldsToFix(summary.filter((name) => errors[name]).length)}
+            </p>
+            <ul className="list-disc space-y-1 pl-8">
+              {ui.fields
+                .filter((f) => summary.includes(f.name) && errors[f.name])
+                .map((f) => (
+                  <li key={f.name}>
+                    <a
+                      href={`#${formId}field-${f.name}`}
+                      className="underline"
+                      onClick={(event) => {
+                        event.preventDefault();
+                        document.getElementById(`${formId}field-${f.name}`)?.focus();
+                      }}
+                    >
+                      {f.label}
+                    </a>
+                    : {errors[f.name]}
+                  </li>
+                ))}
+            </ul>
+          </div>
+        )}
         {!readOnly && ui.fields.some((f) => (f.required || f.requiredWhen) && !f.computed) && (
           <p className="text-sm text-muted-foreground">
             {w.fieldsMarked} <span className="text-destructive">*</span> {w.areRequired}
@@ -351,7 +553,12 @@ export function ModelForm<S extends z.ZodType>(props: ModelFormProps<S>) {
             {failure}
           </p>
         )}
-        <div data-part="actions" className="flex flex-wrap items-center gap-3 border-t pt-6">
+        {/* Save stays in reach on a long form: the row sticks to the bottom of the window. */}
+        <div
+          data-part="actions"
+          // With Delete under it, the row ends where the delete block starts; without, at the card's foot.
+          className={`${props.stickyActions === false ? "" : "sticky bottom-0 z-10 "}-mx-card flex flex-wrap items-center gap-3 border-t bg-card px-card py-4${onDelete ? "" : " -mb-card rounded-b-lg"}`}
+        >
           {!readOnly && (
             <Button type="submit" disabled={busy}>
               {busy ? w.saving : submitLabel}
@@ -362,17 +569,29 @@ export function ModelForm<S extends z.ZodType>(props: ModelFormProps<S>) {
               {cancelLabel ?? (readOnly ? "Back" : "Cancel")}
             </Button>
           )}
-          {onDelete && (
+        </div>
+        {/* Deleting is apart from saving, under the form, never beside Save. */}
+        {onDelete && (
+          <div
+            data-part="delete"
+            className="flex flex-wrap items-center justify-between gap-3 border-t border-destructive/30 pt-6"
+          >
+            <p className="text-sm text-muted-foreground">
+              {trash ? w.trashKeepsIt : w.cannotBeUndone}
+            </p>
             <Button
+              ref={deleteButton}
               type="button"
               variant="outline"
-              className="ml-auto border-destructive text-destructive"
+              className="border-destructive text-destructive"
               disabled={busy}
-              onClick={() => (trash ? run(() => onDelete()) : confirmDelete.current?.showModal())}
+              onClick={() => (trash ? remove() : confirmDelete.current?.showModal())}
             >
               {trash ? w.moveToTrash : w.delete}
             </Button>
-          )}
+          </div>
+        )}
+        <>
           {onDelete && inUse && (
             <TogetherDialog
               facts={inUse}
@@ -385,17 +604,62 @@ export function ModelForm<S extends z.ZodType>(props: ModelFormProps<S>) {
               busy={busy}
               onTogether={() => {
                 setInUse(undefined);
-                run(() => onDelete(true));
+                remove(true);
               }}
-              onClose={() => setInUse(undefined)}
+              onClose={() => {
+                setInUse(undefined);
+                // Disabled while it asked, the button lost the focus the dialog would give back.
+                requestAnimationFrame(() => deleteButton.current?.focus());
+              }}
             />
+          )}
+          {tells && (
+            <dialog
+              ref={confirmTell}
+              aria-labelledby={`${formId}tell`}
+              className="m-auto w-[calc(100%-2.5rem)] max-w-md rounded-lg border bg-card p-card text-card-foreground backdrop:bg-black/50"
+            >
+              <h2 id={`${formId}tell`} className="text-lg font-semibold">
+                {w.saveTheChange}
+              </h2>
+              <ul className="mt-2 space-y-1">
+                {telling?.changes.map((c) => (
+                  <li key={c.label}>
+                    {c.label}: {c.from} → {c.to}
+                  </li>
+                ))}
+              </ul>
+              {telling?.told.map((t) => (
+                <p key={t.label} className="mt-2 text-muted-foreground">
+                  {w.eachIsTold(t.count, t.label)}
+                </p>
+              ))}
+              <div className="mt-6 flex flex-wrap justify-end gap-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => confirmTell.current?.close()}
+                >
+                  {w.cancel}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    confirmTell.current?.close();
+                    if (telling) void save(telling.values);
+                  }}
+                >
+                  {submitLabel}
+                </Button>
+              </div>
+            </dialog>
           )}
           {onDelete && !trash && (
             // Opening it focuses Cancel, the first button; Escape closes it.
             <dialog
               ref={confirmDelete}
               aria-labelledby="delete-title"
-              className="m-auto w-[calc(100%-2.5rem)] max-w-md rounded-lg border bg-card p-card text-card-foreground backdrop:bg-black/50"
+              className="m-auto w-[calc(100%-2.5rem)] max-w-md rounded-xl border bg-card p-card text-card-foreground backdrop:bg-black/50"
             >
               <h2 id="delete-title" className="text-lg font-semibold">
                 {w.delete}{" "}
@@ -418,7 +682,7 @@ export function ModelForm<S extends z.ZodType>(props: ModelFormProps<S>) {
                   variant="destructive"
                   onClick={() => {
                     confirmDelete.current?.close();
-                    run(() => onDelete());
+                    remove();
                   }}
                 >
                   {w.deleteIt(ui.label.toLowerCase())}
@@ -426,9 +690,49 @@ export function ModelForm<S extends z.ZodType>(props: ModelFormProps<S>) {
               </div>
             </dialog>
           )}
-        </div>
+          {blocker.status === "blocked" && (
+            <LeaveDialog onStay={() => blocker.reset?.()} onLeave={() => blocker.proceed?.()} />
+          )}
+        </>
       </form>
     </Card>
+  );
+}
+
+/** Leaving a form with edits not saved: stay (the default, Escape) or leave without them. */
+function LeaveDialog({ onStay, onLeave }: { onStay: () => void; onLeave: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        onStay();
+      }}
+      // Escape answers this dialog only, not a dialog the form is in.
+      onKeyDown={(event) => {
+        if (event.key === "Escape") event.stopPropagation();
+      }}
+      className="m-auto w-[calc(100%-2.5rem)] max-w-md rounded-xl border bg-card p-card text-card-foreground backdrop:bg-black/50"
+    >
+      <h2 id={title} className="text-lg font-semibold">
+        {w.leaveWithoutSaving}
+      </h2>
+      <p className="mt-2 text-muted-foreground">{w.editsWillBeLost}</p>
+      <div className="mt-6 flex flex-wrap justify-end gap-3">
+        <Button type="button" variant="outline" onClick={onStay}>
+          {w.keepEditing}
+        </Button>
+        <Button type="button" variant="destructive" onClick={onLeave}>
+          {w.leaveWithout}
+        </Button>
+      </div>
+    </dialog>
   );
 }
 
@@ -451,21 +755,15 @@ function friendly(field: FieldUi, issue: z.core.$ZodIssue, value: unknown): stri
   }
 }
 
-/** Explains server errors (see refusal in access.ts): a unique field taken, a record in use. */
-function failureMessage(ui: ModelUi, error: unknown): string {
-  const message = error instanceof Error ? error.message : "";
-  const column = /^taken:(\w+)$/.exec(message)?.[1];
-  const field = ui.fields.find(
-    (f) => f.name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`) === column,
-  );
-  if (field) return w.alreadyHas(ui.label, field.label);
-  if (message === "in-use") return w.stillUsed(ui.label);
-  const noRight = /^no-right:(.+)$/.exec(message)?.[1];
-  if (noRight) return w.noRightToDelete(noRight);
-  if (message === "full") return w.noPlacesLeft;
-  const booked = /^booked:(\d+)$/.exec(message)?.[1];
-  if (booked) return w.alreadyTaken(booked);
-  return message || w.tryAgain;
+/** The field whose value another record has, from a "taken:<column>" refusal. */
+function takenField(ui: ModelUi, error: unknown) {
+  const column = /^taken:(\w+)$/.exec(error instanceof Error ? error.message : "")?.[1];
+  return ui.fields.find((f) => f.name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`) === column);
+}
+
+/** Explains server errors (refusal.ts): a unique field taken, a record in use, a booking full. */
+function failureMessage(ui: ModelUi, error: unknown, timeZone?: string): string {
+  return refusalText(error, w.tryAgain, { label: ui.label, fields: ui.fields, timeZone });
 }
 
 /** Form inputs for a record being edited, or for a new one: defaults, including formula defaults. */
@@ -547,35 +845,174 @@ function groups(ui: ModelUi): { name?: string; title?: string; fields: FieldUi[]
   return rest.length ? [...sections, { fields: rest }] : sections;
 }
 
+/** A record's pictures as addresses, for the gallery: one picture, or each of several. */
+function picturesOf(ui: ModelUi, field: FieldUi, record: Record<string, unknown>) {
+  const value = record[field.name];
+  const base = `/files/${ui.model?.replace(/[A-Z]/g, (c, i) => `${i ? "-" : ""}${c.toLowerCase()}`)}/${String(record.id)}/${field.name}`;
+  const list = (
+    field.kind === "picture" ? (value ? [value] : []) : Array.isArray(value) ? value : []
+  ) as ({
+    alt?: string;
+    generated?: boolean;
+    kind?: PictureKind;
+  } & Parameters<typeof pictureSet>[1] & {})[];
+  return list.map((p, i) => {
+    const address = field.kind === "picture" ? base : `${base}/${i}`;
+    return {
+      src: versioned(address, p),
+      srcSet: pictureSet(address, p),
+      alt: p.alt ?? "",
+      generated: p.generated,
+      kind: p.kind,
+    };
+  });
+}
+
+/**
+ * The pictures large, the first shown; several get a strip of thumbnails, buttons that switch the
+ * large one in place, the one shown marked. An AI's picture keeps its mark.
+ */
+function Gallery({ pictures }: { pictures: Picture[] }) {
+  const [at, setAt] = useState(0);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const shownPicture = pictures[at] ?? pictures[0];
+  if (!shownPicture) return null;
+  return (
+    <div data-part="gallery" className="space-y-3">
+      <button
+        type="button"
+        aria-label={w.openPicture(shownPicture.alt || w.pictureOf(at + 1, pictures.length))}
+        onClick={() => dialog.current?.showModal()}
+        className="block w-full rounded-[var(--picture-radius,var(--radius-lg))] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <AiMarked generated={shownPicture.generated} kind={shownPicture.kind} full>
+          <img
+            src={shownPicture.src}
+            srcSet={shownPicture.srcSet}
+            sizes="(min-width: 1024px) 50vw, 100vw"
+            alt={shownPicture.alt}
+            className="aspect-[4/3] w-full rounded-[var(--picture-radius,var(--radius-lg))] object-cover"
+          />
+        </AiMarked>
+      </button>
+      {pictures.length > 1 && (
+        <ul className="flex snap-x gap-2 overflow-x-auto pb-1">
+          {pictures.map((p, i) => (
+            <li key={p.src} className="shrink-0 snap-start">
+              <button
+                type="button"
+                aria-pressed={i === at}
+                aria-label={w.pictureOf(i + 1, pictures.length)}
+                onClick={() => setAt(i)}
+                className={cn(
+                  "block overflow-hidden rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  i === at ? "ring-2 ring-primary" : "opacity-80 hover:opacity-100",
+                )}
+              >
+                <AiMarked generated={p.generated} kind={p.kind} tiny>
+                  <img
+                    src={p.src}
+                    srcSet={p.srcSet}
+                    sizes="5rem"
+                    alt=""
+                    loading="lazy"
+                    className="h-16 w-20 object-cover"
+                  />
+                </AiMarked>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <PictureDialog
+        dialog={dialog}
+        pictures={pictures.map((image) => ({ image }))}
+        open={at}
+        show={(i) => setAt((i + pictures.length) % pictures.length)}
+      />
+    </div>
+  );
+}
+
+type Picture = {
+  src: string;
+  srcSet?: string | undefined;
+  alt: string;
+  generated?: boolean | undefined;
+  kind?: PictureKind | undefined;
+};
+
+/**
+ * A record's pictures in their place among the fields. On a phone each is as wide as the card
+ * (several a row to swipe, the next one peeking in); on a wider screen they keep their own
+ * shape. Each opens whole over the page.
+ */
+function PictureRow({ pictures, single }: { pictures: Picture[]; single: boolean }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(0);
+  const show = (i: number) => setOpen((i + pictures.length) % pictures.length);
+  return (
+    <>
+      <ul
+        data-part="pictures"
+        className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 sm:snap-proximity"
+      >
+        {pictures.map((p, i) => (
+          <li
+            key={p.src}
+            className={cn(
+              "shrink-0 snap-start",
+              pictures.length > 1 ? "w-[85%] sm:w-auto" : "w-full sm:w-auto",
+            )}
+          >
+            <button
+              type="button"
+              aria-label={w.openPicture(p.alt || w.pictureOf(i + 1, pictures.length))}
+              onClick={() => {
+                show(i);
+                dialog.current?.showModal();
+              }}
+              className="block w-full rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-fit"
+            >
+              <AiMarked generated={p.generated} kind={p.kind} className="w-full sm:w-fit">
+                <img
+                  src={p.src}
+                  srcSet={p.srcSet}
+                  sizes={
+                    single ? "(min-width: 640px) 40rem, 100vw" : "(min-width: 640px) 24rem, 85vw"
+                  }
+                  alt={p.alt}
+                  loading={i ? "lazy" : undefined}
+                  className={cn(
+                    "w-full rounded-md",
+                    single
+                      ? "max-h-[70vh] object-contain sm:max-h-96 sm:w-auto"
+                      : "aspect-[3/2] object-cover sm:aspect-auto sm:h-56 sm:w-auto",
+                  )}
+                />
+              </AiMarked>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <PictureDialog
+        dialog={dialog}
+        pictures={pictures.map((image) => ({ image }))}
+        open={open}
+        show={show}
+      />
+    </>
+  );
+}
+
 /** A stored value as someone who may only read sees it: pictures shown, Markdown formatted. */
 function shown(ui: ModelUi, field: FieldUi, record: Record<string, unknown>, app: AppUi) {
   const value = record[field.name];
   const base = `/files/${ui.model?.replace(/[A-Z]/g, (c, i) => `${i ? "-" : ""}${c.toLowerCase()}`)}/${String(record.id)}/${field.name}`;
-  if (field.kind === "picture")
-    return value ? (
-      <img
-        src={base}
-        alt={String((value as { alt?: string }).alt ?? "")}
-        className="max-h-96 rounded-md object-contain"
-      />
-    ) : (
-      "—"
-    );
-  if (field.kind === "pictures") {
-    const pictures = Array.isArray(value) ? (value as { alt?: string }[]) : [];
+  if (field.kind === "picture" || field.kind === "pictures") {
+    const pictures = picturesOf(ui, field, record);
     return pictures.length ? (
-      <ul data-part="pictures" className="flex snap-x gap-3 overflow-x-auto pb-2">
-        {pictures.map((p, i) => (
-          <li key={`${base}/${i}`} className="shrink-0 snap-start">
-            <img
-              src={`${base}/${i}`}
-              alt={p.alt ?? ""}
-              loading="lazy"
-              className="h-56 w-auto rounded-md object-cover"
-            />
-          </li>
-        ))}
-      </ul>
+      <PictureRow pictures={pictures} single={field.kind === "picture"} />
     ) : (
       "—"
     );
@@ -593,7 +1030,10 @@ function shown(ui: ModelUi, field: FieldUi, record: Record<string, unknown>, app
         {list.map((f, i) => (
           <li key={`${base}/${i}`}>
             <a
-              href={field.kind === "file" ? base : `${base}/${i}`}
+              href={versioned(
+                field.kind === "file" ? base : `${base}/${i}`,
+                f as { file?: string },
+              )}
               className="underline underline-offset-4"
             >
               {f.name}
